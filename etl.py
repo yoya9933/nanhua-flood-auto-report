@@ -192,6 +192,10 @@ def parse_codis_rainfall(rain_dir: Path, start_date: str, end_date: str) -> pd.D
         while d <= end:
             date_str = d.strftime("%Y-%m-%d")
             fpath = rain_dir / f"{prefix}-{date_str}.csv"
+            if not fpath.exists():
+                alt = rain_dir.parent / "rain" / f"{prefix}-{date_str}.csv"
+                if alt.exists():
+                    fpath = alt
             if fpath.exists():
                 with open(fpath, encoding="utf-8-sig", newline="") as f:
                     reader = list(csv.reader(f))
@@ -315,6 +319,20 @@ def parse_sediment_hourly(sed_dir: Path) -> pd.DataFrame:
     return out.sort_values("時間").reset_index(drop=True)
 
 
+def has_all_daily_op_files(op_dir: Path, start_date: str, end_date: str) -> bool:
+    """Return True if every day in [start_date, end_date] has a daily operation report."""
+    cur = datetime.strptime(start_date, "%Y-%m-%d")
+    end = datetime.strptime(end_date, "%Y-%m-%d")
+    if cur > end or not op_dir.exists():
+        return False
+    while cur <= end:
+        fname = f"南化水庫運轉日報表_{cur.year}年{cur.month:02d}月{cur.day:02d}日.xls"
+        if not (op_dir / fname).exists():
+            return False
+        cur += timedelta(days=1)
+    return True
+
+
 def detect_event_date_range(op_dir: Path | None = None) -> tuple[str, str]:
     """Scan daily operation reports (南化水庫運轉日報表_YYYY年MM月DD日.xls) for min/max dates."""
     target_dir = op_dir or (DATA_DIR / "水庫運轉")
@@ -332,14 +350,16 @@ def detect_event_date_range(op_dir: Path | None = None) -> tuple[str, str]:
 def build_event_dataset(
     start_date: str | None = None,
     end_date: str | None = None,
+    data_dir: Path | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Run full ETL on 2.資料/ and return (df_output, df_stations_total)."""
-    auto_start, auto_end = detect_event_date_range()
+    """Run full ETL on `data_dir` (default 2.資料/) and return (df_output, df_stations_total)."""
+    base_data = data_dir or DATA_DIR
+    auto_start, auto_end = detect_event_date_range(base_data / "水庫運轉")
     start_date = start_date or auto_start
     end_date = end_date or auto_end
-    df_op = parse_reservoir_operation(DATA_DIR / "水庫運轉", start_date, end_date)
-    df_twc = parse_twc_rainfall(DATA_DIR / "雨量")
-    df_codis = parse_codis_rainfall(DATA_DIR / "雨量", start_date, end_date)
+    df_op = parse_reservoir_operation(base_data / "水庫運轉", start_date, end_date)
+    df_twc = parse_twc_rainfall(base_data / "雨量")
+    df_codis = parse_codis_rainfall(base_data / "雨量", start_date, end_date)
     df_rain = pd.merge(df_twc, df_codis, on="時間", how="outer").sort_values("時間")
 
     # Compute Thiessen-weighted hourly catchment average rainfall
@@ -349,9 +369,9 @@ def build_event_dataset(
             avg_rain += df_rain[st_key].fillna(0.0).to_numpy() * w
     df_rain["集水區平均雨量(mm)"] = avg_rain
 
-    df_wl = parse_water_levels(DATA_DIR / "水位")
-    df_turb = parse_turbidity(DATA_DIR / "濁度")
-    df_sed = parse_sediment_hourly(DATA_DIR / "含砂濃度")
+    df_wl = parse_water_levels(base_data / "水位")
+    df_turb = parse_turbidity(base_data / "濁度")
+    df_sed = parse_sediment_hourly(base_data / "含砂濃度")
 
     df = df_op.merge(df_rain, on="時間", how="left")
     df = df.merge(df_wl, on="時間", how="left")
