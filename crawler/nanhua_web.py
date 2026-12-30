@@ -1,34 +1,32 @@
 """Downloader for Nanhua Reservoir Multi-Function Early Warning System (南化水庫多功能預警資訊管理系統).
 
 Target:
-    https://125.227.247.123/nanhuaweb/index.aspx
+    https://125.227.247.123/NanhuaWeb/index.aspx
 Handles:
     - Credential loading from `auto_report/.env` (`NANHUA_USER`, `NANHUA_PASS`)
     - Self-signed SSL (`verify=False` configurable)
-    - ASP.NET WebForms `__VIEWSTATE` / `__VIEWSTATEGENERATOR` / `__EVENTVALIDATION`
-    - Downloading:
-        (a) daily operation reports (逐日下載 so 淤積/防淤量 is included)
-        (b) batch rainfall report (日報表)
-        (c) batch water level report (關山)
-        (d) batch turbidity report
-        (e) 10-min batch report
+    - Fast HTTP check (`check_login_page`) for `--dry-run`
+    - Playwright browser automation (`channel="msedge"` with Chromium fallback) for downloading:
+        (a) daily_op: 南化運轉日報表 (逐日下載 so 淤積/防淤排砂量 is included)
+        (b) batch_rain: 雨量站批次日報表
+        (c) batch_level: 水位站批次日報表 (關山)
+        (d) batch_turbidity: 濁度資料批次報表
+        (e) batch_10min: 南化水庫運轉 10 分鐘報表
 """
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
 
 import requests
 import urllib3
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
-DEFAULT_BASE_URL = "https://125.227.247.123/nanhuaweb"
+DEFAULT_BASE_URL = "https://125.227.247.123/NanhuaWeb"
 DEFAULT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 ALL_REPORT_TYPES = (
@@ -73,6 +71,9 @@ def load_nanhua_config(
     username = os.getenv("NANHUA_USER", "").strip()
     password = os.getenv("NANHUA_PASS", "").strip()
     base_url = os.getenv("NANHUA_BASE_URL", DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
+    # Ensure case-sensitive /NanhuaWeb path if user entered lowercase
+    if base_url.rstrip("/").endswith("/nanhuaweb"):
+        base_url = base_url.rstrip("/")[:-10] + "/NanhuaWeb"
     verify_raw = os.getenv("NANHUA_VERIFY_SSL", "false").strip().lower()
     verify_ssl = verify_raw in ("1", "true", "yes", "on")
 
@@ -114,32 +115,32 @@ def _date_list(start_date: str, end_date: str) -> list[datetime]:
 
 
 class NanhuaClient:
-    """HTTP session client for 南化水庫多功能預警資訊管理系統 (ASP.NET WebForms)."""
+    """Browser-backed client for 南化水庫多功能預警資訊管理系統."""
 
     REPORT_SPECS: dict[str, dict[str, Any]] = {
         "daily_op": {
-            "keywords": ("運轉日報", "營運日報", "水庫運轉"),
-            "subdir": "operation",
+            "path": "Report/NanHua/NanHuaDayRpt.aspx",
+            "subdir": "水庫運轉",
             "per_day": True,
         },
         "batch_rain": {
-            "keywords": ("雨量站批次", "雨量批次", "雨量日報"),
-            "subdir": "rain",
+            "path": "Report/Rain/RainDayRpt.aspx",
+            "subdir": "雨量",
             "per_day": False,
         },
         "batch_level": {
-            "keywords": ("水位站批次", "水位批次", "關山"),
-            "subdir": "water_level",
+            "path": "Report/Water/WaterDayRpt.aspx",
+            "subdir": "水位",
             "per_day": False,
         },
         "batch_turbidity": {
-            "keywords": ("濁度資料批次", "濁度批次", "濁度"),
-            "subdir": "turbidity",
+            "path": "Report/NTU/NTURpt.aspx",
+            "subdir": "濁度",
             "per_day": False,
         },
         "batch_10min": {
-            "keywords": ("10分鐘報表", "十分鐘", "10min"),
-            "subdir": "operation",
+            "path": "Report/NanHua/NanHua10MinRpt.aspx",
+            "subdir": "水庫運轉",
             "per_day": False,
         },
     }
@@ -150,11 +151,9 @@ class NanhuaClient:
         if not self.config.verify_ssl:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         self.session.verify = self.config.verify_ssl
-        self._logged_in = False
-        self._portal_html = ""
 
     def check_login_page(self) -> dict[str, Any]:
-        """Fetch `index.aspx` and confirm ASP.NET login form fields are present."""
+        """Fetch `index.aspx` via HTTP and confirm ASP.NET login form fields are present."""
         resp = self.session.get(self.config.login_url, timeout=self.config.timeout)
         resp.raise_for_status()
         fields = extract_aspnet_fields(resp.text)
@@ -168,141 +167,99 @@ class NanhuaClient:
             "has_login_form": has_user and has_pass,
         }
 
-    def login(self) -> None:
-        """Authenticate against `index.aspx` via ASP.NET WebForms postback."""
-        resp = self.session.get(self.config.login_url, timeout=self.config.timeout)
-        resp.raise_for_status()
-        payload = extract_aspnet_fields(resp.text)
-        payload.update(
-            {
-                "LoginNameTextBox": self.config.username,
-                "PasswordTextBox": self.config.password,
-                "LoginImageButton.x": "1",
-                "LoginImageButton.y": "1",
-            }
-        )
-        post_resp = self.session.post(
-            self.config.login_url,
-            data=payload,
-            timeout=self.config.timeout,
-            allow_redirects=True,
-        )
-        post_resp.raise_for_status()
-
-        if "LoginNameTextBox" in post_resp.text and "PasswordTextBox" in post_resp.text:
-            raise NanhuaAuthError("Login failed: server returned the login form again.")
-
-        self._logged_in = True
-        self._portal_html = post_resp.text
-
-    def _discover_report_url(self, keywords: tuple[str, ...]) -> str:
-        """Find menu link matching any keyword in the authenticated portal HTML."""
-        if not self._logged_in:
-            self.login()
-        soup = BeautifulSoup(self._portal_html, "html.parser")
-        for tag in soup.find_all(["a", "iframe", "frame"]):
-            href = tag.get("href") or tag.get("src") or ""
-            text = tag.get_text(" ", strip=True)
-            haystack = f"{text} {href}"
-            if href and any(kw in haystack for kw in keywords):
-                return urljoin(self.config.login_url, href)
-        raise NanhuaDownloadError(
-            f"Could not find report link matching {keywords} in portal HTML."
-        )
-
-    def _submit_export(
+    def download_all(
         self,
-        page_url: str,
-        start_str: str,
-        end_str: str,
-        extra_params: dict[str, str] | None = None,
-    ) -> bytes:
-        """Load an ASP.NET report page, populate date inputs, and trigger Excel export."""
-        page_resp = self.session.get(page_url, timeout=self.config.timeout)
-        page_resp.raise_for_status()
-        soup = BeautifulSoup(page_resp.text, "html.parser")
-        payload = extract_aspnet_fields(page_resp.text)
-
-        # Populate date textboxes heuristically (StartDate / EndDate / txtDate...)
-        date_inputs = [
-            inp.get("name")
-            for inp in soup.find_all("input", {"type": "text"})
-            if inp.get("name")
-        ]
-        if len(date_inputs) == 1:
-            payload[date_inputs[0]] = start_str
-        elif len(date_inputs) >= 2:
-            payload[date_inputs[0]] = start_str
-            payload[date_inputs[1]] = end_str
-
-        # Find export/download button
-        for btn in soup.find_all("input", {"type": ["submit", "button", "image"]}):
-            val = f"{btn.get('value', '')} {btn.get('name', '')} {btn.get('id', '')}"
-            if any(k in val.lower() for k in ("匯出", "下載", "excel", "export", "btnexport")):
-                name = btn.get("name")
-                if name:
-                    if btn.get("type") == "image":
-                        payload[f"{name}.x"] = "1"
-                        payload[f"{name}.y"] = "1"
-                    else:
-                        payload[name] = btn.get("value", "匯出")
-                    break
-
-        if extra_params:
-            payload.update(extra_params)
-
-        export_resp = self.session.post(
-            page_url,
-            data=payload,
-            timeout=self.config.timeout,
-        )
-        export_resp.raise_for_status()
-        return export_resp.content
-
-    def download_report(
-        self,
-        report_type: str,
+        reports: tuple[str, ...],
         start_date: str,
         end_date: str,
         out_dir: Path,
     ) -> list[str]:
-        """Download one of the 5 Nanhua report types into `out_dir`."""
-        if report_type not in self.REPORT_SPECS:
-            raise ValueError(f"Unknown report_type: {report_type}")
+        """Log in via Playwright (Edge/Chromium) and download requested report types."""
+        from playwright.sync_api import sync_playwright
 
-        spec = self.REPORT_SPECS[report_type]
-        page_url = self._discover_report_url(spec["keywords"])
-        target_dir = out_dir / spec["subdir"]
-        target_dir.mkdir(parents=True, exist_ok=True)
+        for rep in reports:
+            if rep not in self.REPORT_SPECS:
+                raise ValueError(f"Unknown report_type: {rep}")
+
+        s_slash = start_date.replace("-", "/")
+        e_slash = end_date.replace("-", "/")
+        timeout_ms = self.config.timeout * 1000
         saved: list[str] = []
 
-        if report_type == "daily_op":
-            for dt in _date_list(start_date, end_date):
-                d_iso = dt.strftime("%Y-%m-%d")
-                content = self._submit_export(page_url, d_iso, d_iso)
-                fname = f"南化水庫運轉日報表_{dt.year}年{dt.month:02d}月{dt.day:02d}日.xls"
-                out_path = target_dir / fname
-                out_path.write_bytes(content)
-                saved.append(str(out_path))
-        else:
-            s_dt = datetime.strptime(start_date, "%Y-%m-%d")
-            e_dt = datetime.strptime(end_date, "%Y-%m-%d")
-            content = self._submit_export(page_url, start_date, end_date)
-            if report_type == "batch_rain":
-                fname = f"雨量站批次日報表_{s_dt.year}年{s_dt.month:02d}月{s_dt.day:02d}日.xls"
-            elif report_type == "batch_level":
-                fname = f"水位站批次日報表_{s_dt.year}年{s_dt.month:02d}月{s_dt.day:02d}日.xls"
-            elif report_type == "batch_turbidity":
-                fname = f"濁度資料批次報表_{s_dt.year}年{s_dt.month:02d}月{s_dt.day:02d}日.xls"
-            else:
-                fname = (
-                    f"南化水庫運轉10分鐘報表_"
-                    f"{s_dt.year}年{s_dt.month:02d}月{s_dt.day:02d}日_"
-                    f"{e_dt.year}年{e_dt.month:02d}月{e_dt.day:02d}日.xlsx"
-                )
-            out_path = target_dir / fname
-            out_path.write_bytes(content)
-            saved.append(str(out_path))
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="msedge", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+
+            ctx = browser.new_context(
+                ignore_https_errors=not self.config.verify_ssl,
+                accept_downloads=True,
+            )
+            page = ctx.new_page()
+
+            try:
+                page.goto(self.config.login_url, timeout=timeout_ms)
+                page.fill("#LoginNameTextBox", self.config.username)
+                page.fill("#PasswordTextBox", self.config.password)
+                page.click("#LoginImageButton")
+                page.wait_for_url("**/EditAccount.aspx", timeout=timeout_ms)
+            except Exception as exc:
+                browser.close()
+                raise NanhuaAuthError(f"Login failed at {self.config.login_url}: {exc}") from exc
+
+            try:
+                base = self.config.base_url.rstrip("/")
+                for rep in reports:
+                    spec = self.REPORT_SPECS[rep]
+                    url = f"{base}/{spec['path']}"
+                    target_dir = out_dir / spec["subdir"]
+                    target_dir.mkdir(parents=True, exist_ok=True)
+
+                    if rep == "daily_op":
+                        for dt in _date_list(start_date, end_date):
+                            d_slash = dt.strftime("%Y/%m/%d")
+                            page.goto(url, timeout=timeout_ms)
+                            page.fill("#ContentPlaceHolder1_TextBoxDate", d_slash)
+                            page.click("#ContentPlaceHolder1_ButtonQuery")
+                            page.wait_for_load_state("networkidle")
+                            with page.expect_download(timeout=timeout_ms) as dl_info:
+                                page.click("#ContentPlaceHolder1_ButtonExport")
+                            dl = dl_info.value
+                            fname = f"南化水庫運轉日報表_{dt.year}年{dt.month:02d}月{dt.day:02d}日.xls"
+                            dst = target_dir / fname
+                            dl.save_as(dst)
+                            saved.append(str(dst))
+
+                    elif rep in ("batch_rain", "batch_level", "batch_turbidity"):
+                        page.goto(url, timeout=timeout_ms)
+                        page.fill("#ContentPlaceHolder1_TextBoxStartDate", s_slash)
+                        page.fill("#ContentPlaceHolder1_TextBoxEndDate", e_slash)
+                        with page.expect_download(timeout=timeout_ms) as dl_info:
+                            page.click("#ContentPlaceHolder1_ButtonBatchExport")
+                        dl = dl_info.value
+                        fname = dl.suggested_filename or f"{rep}_{start_date}_{end_date}.xls"
+                        dst = target_dir / fname
+                        dl.save_as(dst)
+                        saved.append(str(dst))
+
+                    elif rep == "batch_10min":
+                        page.goto(url, timeout=timeout_ms)
+                        page.fill("#ContentPlaceHolder1_TextBoxStartDate", s_slash)
+                        page.fill("#ContentPlaceHolder1_TextBoxEndDate", e_slash)
+                        page.click("#ContentPlaceHolder1_ButtonQuery")
+                        page.wait_for_load_state("networkidle")
+                        with page.expect_download(timeout=timeout_ms) as dl_info:
+                            page.click("#ContentPlaceHolder1_ButtonExport")
+                        dl = dl_info.value
+                        fname = dl.suggested_filename or f"南化水庫運轉10分鐘報表_{start_date}_{end_date}.xlsx"
+                        dst = target_dir / fname
+                        dl.save_as(dst)
+                        saved.append(str(dst))
+            except Exception as exc:
+                raise NanhuaDownloadError(f"Download failed for {rep}: {exc}") from exc
+            finally:
+                browser.close()
 
         return saved
 
@@ -331,11 +288,7 @@ def download_nanhua_reports(
             "date_range": [start_date, end_date],
         }
 
-    client.login()
-    all_files: list[str] = []
-    for rep in reports:
-        all_files.extend(client.download_report(rep, start_date, end_date, out_dir))
-
+    all_files = client.download_all(reports, start_date, end_date, out_dir)
     return {
         "source": "nanhua",
         "dry_run": False,
