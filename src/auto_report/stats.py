@@ -101,16 +101,22 @@ def _compute_tank_model_stats(tank_csv: Path, start_date: str, end_date: str) ->
     if not tank_csv.exists():
         return fallback
 
-    df = pd.read_csv(tank_csv, encoding="cp950")
-    df["dt"] = pd.to_datetime(df["時間"])
+    for enc in ("utf-8-sig", "cp950"):
+        try:
+            df = pd.read_csv(tank_csv, encoding=enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    df.columns = [c.strip() for c in df.columns]
+    df["dt"] = pd.to_datetime(df["時間"].astype(str).str.replace(r"\s+", " ", regex=True).str.strip())
     t_start = pd.to_datetime(f"{start_date} 01:00:00")
     t_end = pd.to_datetime(end_date) + pd.Timedelta(days=1)
     sub = df[(df["dt"] >= t_start) & (df["dt"] <= t_end)].copy()
     if len(sub) < 12 or df["dt"].min() > t_start or df["dt"].max() < t_end:
         return fallback
 
-    obs = sub["觀測流量"].to_numpy(dtype=float)
-    sim = sub["模擬流量"].to_numpy(dtype=float)
+    obs = pd.to_numeric(sub["觀測流量"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    sim = pd.to_numeric(sub["模擬流量"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
     denom = float(np.sum((obs - np.mean(obs)) ** 2))
     if denom == 0.0:
         return fallback
@@ -198,6 +204,7 @@ def compute_event_summary(
     end_date: str | None = None,
     data_dir: Path | None = None,
     event_name: str | None = None,
+    tank_outflow_csv: Path | None = None,
 ) -> dict[str, Any]:
     """Compute all event summary statistics and dynamic narrative text for any date range."""
     base_data = data_dir or DATA_DIR
@@ -252,7 +259,7 @@ def compute_event_summary(
     spillway_share_pct = round(spillway_vol / total_outflow_vol * 100.0, 1) if total_outflow_vol else 0.0
     silt_share_pct = round(silt_vol / total_outflow_vol * 100.0, 1) if total_outflow_vol else 0.0
 
-    tank_stats = _compute_tank_model_stats(TANK_DIR / "outflow.csv", s_date, e_date)
+    tank_stats = _compute_tank_model_stats(tank_outflow_csv or (TANK_DIR / "outflow.csv"), s_date, e_date)
     sed_stats = _compute_guanshan_sediment_stats(base_data / "含砂濃度", s_date, e_date)
 
     # Dynamic narrative fields

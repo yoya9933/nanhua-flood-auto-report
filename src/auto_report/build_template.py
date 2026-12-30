@@ -31,12 +31,13 @@ def _make_dummy_png() -> bytes:
 
 _DUMMY_PNG = _make_dummy_png()
 
-# Figures to replace with {{ fig_X_Y }} (leaving 圖 1-1 and 圖 3-16 intact)
+# Figures to replace with {{ fig_X_Y }}
 TEMPLATE_FIGURES = {
+    (1, 1): "fig_1_1",
     (1, 2): "fig_1_2",
     (2, 1): "fig_2_1",
     (2, 2): "fig_2_2",
-    **{(3, i): f"fig_3_{i}" for i in range(1, 16)},
+    **{(3, i): f"fig_3_{i}" for i in range(1, 17)},
 }
 
 
@@ -156,7 +157,7 @@ def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
     _add_styled_paragraph(doc, "{{ weather_intro_p2 }}", first_line_indent_cm=0.85)
     _add_styled_paragraph(doc, "{{ weather_intro_p3 }}", first_line_indent_cm=0.85)
     _add_styled_paragraph(doc, "{{ weather_intro_p4 }}", first_line_indent_cm=0.85)
-    _add_figure_slot(doc, "圖 1-1 中央氣象署 {{ event_name }} 事件總結", with_dummy_image=False)
+    _add_figure_slot(doc, "圖 1-1 中央氣象署 {{ event_name }} 事件總結", with_dummy_image=True)
 
     _add_styled_paragraph(doc, "二、應變狀態", size_pt=13, bold=True, space_before=8, space_after=4)
     _add_styled_paragraph(doc, "因應此次事件，相關研判與歷程彙整如表 1-1 所示。", first_line_indent_cm=0.85)
@@ -289,7 +290,7 @@ def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
         "圖 3-16 所示為本計畫參考降雨、蓄水與泥砂濃度條件所建議之防淤隧道排砂操作決策流程：當進入颱風或豪雨情況且關山九號橋或 H13 浮台達到啟動門檻時，依序執行警告性放水與調節性放水。",
         first_line_indent_cm=0.85,
     )
-    _add_figure_slot(doc, "圖 3-16 防淤隧道啟動放水標準作業程序", with_dummy_image=False)
+    _add_figure_slot(doc, "圖 3-16 防淤隧道啟動放水標準作業程序", with_dummy_image=True)
 
     # Chapter 4
     _add_styled_paragraph(doc, "第四章 事件總結", size_pt=15, bold=True, space_before=12, space_after=6)

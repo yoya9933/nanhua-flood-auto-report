@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -11,19 +12,41 @@ from docx.shared import Cm
 from docxtpl import DocxTemplate, InlineImage
 
 from .build_template import REPORT_TEMPLATE_PATH, build_report_template
-from .config import FIGURES_DIR, OUTPUT_DIR
+from .config import FIGURES_DIR, OUTPUT_DIR, TEMPLATES_DIR
 
 OUTPUT_DOCX_NAME = "防汛檢討報告_自動產出.docx"
 OUTPUT_PDF_NAME = "防汛檢討報告_自動產出.pdf"
+REMOVE_MARKER = "__REMOVE_FIG_SLOT__"
 
 FIGURE_FILE_MAP: dict[str, str] = {
+    "fig_1_1": "fig1_1.png",
     "fig_1_2": "fig1_2.png",
     "fig_2_1": "fig2_1.png",
     "fig_2_2": "fig2_2.png",
     **{f"fig_3_{i}": f"fig3_{i}.png" for i in range(1, 9)},
     "fig_3_9": "fig1_2.png",
     **{f"fig_3_{i}": f"fig3_{i}.png" for i in range(10, 16)},
+    "fig_3_16": "fig3_16_sop.png",
 }
+
+
+def _cleanup_missing_figures(docx_path: Path) -> None:
+    """Remove empty figure slot paragraphs and their immediately following captions."""
+    doc = Document(str(docx_path))
+    paras = list(doc.paragraphs)
+    cap_re = re.compile(r"^圖\s*\d+-\d+\b")
+    to_remove = []
+    for idx, p in enumerate(paras):
+        if REMOVE_MARKER in p.text:
+            to_remove.append(p)
+            if idx + 1 < len(paras) and cap_re.match(paras[idx + 1].text.strip()):
+                to_remove.append(paras[idx + 1])
+    for p in to_remove:
+        parent = p._element.getparent()
+        if parent is not None:
+            parent.remove(p._element)
+    if to_remove:
+        doc.save(str(docx_path))
 
 
 def _sanitize_tables_for_custom_event(docx_path: Path, summary: dict[str, Any]) -> None:
@@ -107,18 +130,24 @@ def build_report(
         context["guanshan_peak_ppm_fmt"] = f"{int(val):,}" if isinstance(val, (int, float)) else str(val)
 
     tpl = DocxTemplate(str(template_path))
+    static_dir = TEMPLATES_DIR / "static"
     for key, fname in FIGURE_FILE_MAP.items():
         fig_path = figures_dir / fname
+        if not fig_path.exists():
+            alt_path = static_dir / fname
+            if alt_path.exists():
+                fig_path = alt_path
         if fig_path.exists():
-            width_cm = 14.5 if key in ("fig_1_2", "fig_3_9", "fig_3_1") else 14.0
+            width_cm = 14.5 if key in ("fig_1_2", "fig_3_9", "fig_3_1") else (13.0 if key == "fig_3_16" else 14.0)
             context[key] = InlineImage(tpl, str(fig_path), width=Cm(width_cm))
         else:
-            context[key] = "（本區間未提供對應預報／水箱模式／簡報資料，不套用其他事件舊圖）"
+            context[key] = REMOVE_MARKER
 
     out_dir.mkdir(parents=True, exist_ok=True)
     out_docx = out_dir / docx_name
     tpl.render(context)
     tpl.save(str(out_docx))
+    _cleanup_missing_figures(out_docx)
     _sanitize_tables_for_custom_event(out_docx, summary)
 
     out_pdf: Path | None = None

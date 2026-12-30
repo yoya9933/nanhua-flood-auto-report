@@ -330,21 +330,43 @@ def _read_tank_outflow(csv_path: Path) -> pd.DataFrame:
     return df
 
 
-def plot_fig3_2(outflow_csv: Path, out_path: Path) -> Path:
+def plot_fig3_2(
+    outflow_csv: Path,
+    out_path: Path,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> Path:
     """Fig 3-2: Post-event rainfall and inflow hydrograph (observed vs Tank Model simulated)."""
     df = _read_tank_outflow(outflow_csv)
+    if start_date and end_date and not (start_date == "2026-08-21" and end_date == "2026-08-26"):
+        t_lo = pd.to_datetime(f"{start_date} 01:00:00")
+        t_hi = pd.to_datetime(end_date) + pd.Timedelta(days=1)
+        sub = df[(df["時間"] >= t_lo) & (df["時間"] <= t_hi)]
+        if not sub.empty:
+            df = sub.reset_index(drop=True)
+
     t = df["時間"]
-    obs = df["觀測流量"].to_numpy(dtype=float)
-    sim = df["模擬流量"].to_numpy(dtype=float)
-    rain = df["平均雨量"].to_numpy(dtype=float)
+    obs = pd.to_numeric(df["觀測流量"], errors="coerce").to_numpy(dtype=float)
+    sim = pd.to_numeric(df["模擬流量"], errors="coerce").to_numpy(dtype=float)
+    rain = pd.to_numeric(df["平均雨量"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
 
     fig, (ax_top, ax_bot) = plt.subplots(
         2, 1, figsize=(10, 7.0), sharex=True, gridspec_kw={"height_ratios": [1.0, 2.2], "hspace": 0.05}
     )
 
+    max_rain = float(np.nanmax(rain)) if len(rain) else 0.0
+    if max_rain > 25.0:
+        rain_top, rain_step = 50, 10
+    elif max_rain > 12.0:
+        rain_top, rain_step = 30, 10
+    elif max_rain > 5.0:
+        rain_top, rain_step = 15, 5
+    else:
+        rain_top, rain_step = 10, 2
+
     ax_top.bar(t, rain, width=1.0 / 24.0 * 0.85, color="#0000FF", edgecolor="#0000FF")
-    ax_top.set_ylim(50, 0)
-    ax_top.set_yticks([0, 10, 20, 30, 40, 50])
+    ax_top.set_ylim(rain_top, 0)
+    ax_top.set_yticks(range(0, rain_top + 1, rain_step))
     ax_top.tick_params(axis="y", labelsize=8)
     ax_top.set_ylabel("觀測時雨量 (mm)", fontsize=9.5)
     _clean_axes(ax_top)
@@ -354,9 +376,16 @@ def plot_fig3_2(outflow_csv: Path, out_path: Path) -> Path:
 
     ax_bot.scatter(t, obs, marker="D", s=14, color="#FF0000", label="觀測流量", zorder=4)
     ax_bot.plot(t, sim, color="#0000FF", lw=1.2, label="模擬流量", zorder=3)
-    ax_bot.set_ylim(0, 800)
-    ax_bot.set_yticks([0, 200, 400, 600, 800])
-    ax_bot.set_yticks(range(0, 801, 100), minor=True)
+    max_q = float(max(np.nanmax(obs), np.nanmax(sim), 1.0))
+    if max_q > 450.0:
+        q_top, q_step = 800, 200
+    else:
+        step_q = 10 if max_q <= 60 else (20 if max_q <= 140 else (50 if max_q <= 350 else 100))
+        q_top = int(np.ceil(max_q * 1.25 / step_q) * step_q)
+        q_step = step_q
+    ax_bot.set_ylim(0, q_top)
+    ax_bot.set_yticks(range(0, q_top + 1, q_step))
+    ax_bot.set_yticks(range(0, q_top + 1, max(1, q_step // 2)), minor=True)
     ax_bot.tick_params(axis="y", labelsize=8)
     ax_bot.set_ylabel("水庫入流量 (m³/s)", fontsize=9.5)
     _clean_axes(ax_bot)
@@ -425,6 +454,7 @@ def generate_all_charts(
     figures_dir: Path = FIGURES_DIR,
     start_date: str | None = None,
     end_date: str | None = None,
+    tank_outflow_csv: Path | None = None,
 ) -> list[Path]:
     """Generate applicable report charts into `figures_dir` for the given event window."""
     figures_dir.mkdir(parents=True, exist_ok=True)
@@ -441,9 +471,9 @@ def generate_all_charts(
             paths.append(plot_fig2_1(df_rain_cmp, figures_dir / "fig2_1.png"))
             paths.append(plot_fig2_2(df_rain_cmp, figures_dir / "fig2_2.png"))
 
-    tank_csv = TANK_DIR / "outflow.csv"
+    tank_csv = tank_outflow_csv or (TANK_DIR / "outflow.csv")
     if _csv_overlaps_window(tank_csv, t_start, t_end):
-        paths.append(plot_fig3_2(tank_csv, figures_dir / "fig3_2.png"))
+        paths.append(plot_fig3_2(tank_csv, figures_dir / "fig3_2.png", start_date=start_date, end_date=end_date))
 
     # Only generate briefing charts fig3_3..fig3_8 if the briefing CSVs match the event window
     if any(_csv_overlaps_window(BRIEFING_DIR / c["csv"], t_start, t_end) for c in BRIEFING_CASES):

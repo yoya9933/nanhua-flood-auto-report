@@ -13,7 +13,7 @@ import pandas as pd
 
 from auto_report.build_template import BASE_REPORT_PATH, build_base_report_docx, build_report_template
 from auto_report.charts import generate_all_charts
-from auto_report.config import DATA_DIR, EVENT_END, EVENT_START, OUTPUT_DIR, PLOT_REF_DIR
+from auto_report.config import DATA_DIR, EVENT_END, EVENT_START, OUTPUT_DIR, PLOT_REF_DIR, TANK_DIR
 from auto_report.crawler.codis_rain import download_codis_rainfall
 from auto_report.crawler.nanhua_web import download_nanhua_reports
 from auto_report.etl import (
@@ -27,6 +27,7 @@ from auto_report.etl import (
 from auto_report.pptx_extract import extract_all_briefing_figures
 from auto_report.report_builder import build_report
 from auto_report.stats import compute_event_summary, export_event_summary
+from auto_report.tank_runner import run_tank_model
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -104,6 +105,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("  Skipped (custom date range or auto-downloaded event data).")
 
+    print("\n[2.5/6] Running Tank Model (RTCalIniS.exe) ...")
+    if data_dir == DATA_DIR and start_date == EVENT_START and end_date == EVENT_END:
+        tank_csv = TANK_DIR / "outflow.csv"
+        print(f"  Using reference Tank Model output: {tank_csv}")
+    else:
+        tank_csv = run_tank_model(df_op, report_dir)
+        print(f"  Simulated Tank Model output: {tank_csv}")
+
     print("\n[3/6] Running Module 3 (Chart Generation) ...")
     df_rain_cmp = load_rainfall_comparison()
     figs = generate_all_charts(
@@ -113,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         figures_dir=figures_dir,
         start_date=start_date,
         end_date=end_date,
+        tank_outflow_csv=tank_csv,
     )
     for p in figs:
         print(f"  Generated: {p}")
@@ -133,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
         end_date=end_date,
         data_dir=data_dir,
         event_name=args.event_name,
+        tank_outflow_csv=tank_csv,
     )
     summary_path = export_event_summary(summary, out_dir=report_dir)
     print(f"  Exported: {summary_path}")
