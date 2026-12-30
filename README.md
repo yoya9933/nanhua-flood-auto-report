@@ -1,6 +1,29 @@
-# 南化水庫防汛檢討報告自動化管線 (`auto_report`)
+<div align="center">
 
-將南化水庫豪雨/颱風事件從 **資料下載 → 數據彙整 → 全圖表繪製 → Word/PDF 報告產出** 一鍵自動化，並將**使用區**與**程式區 (`src/`)** 清楚分離。
+# 🌊 南化水庫防汛檢討報告自動化管線
+
+**豪雨／颱風事件從資料下載、數據彙整、全圖表繪製到 Word／PDF 報告一鍵產出**
+
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
+![ETL](https://img.shields.io/badge/ETL-Data%20Pipeline-0f766e?style=flat-square)
+![Report Automation](https://img.shields.io/badge/Report-Word%20%2F%20PDF-2b579a?style=flat-square)
+
+</div>
+
+---
+
+## ✨ 功能特色
+
+- **一鍵產報告**：雙擊啟動檔即可完成資料下載、彙整、圖表繪製與 Word／PDF 報告產出
+- **自動偵測區間**：自動辨識日報表日期區間，缺少的區間自動補抓
+- **使用區與程式區分離**：操作介面、範本與產出報告集中在使用區，核心程式與測試放在 `src/`
+- **完整產出包**：每份報告附 Word、PDF、CSV、事件摘要 JSON 與圖表資料夾
+
+## 🛠️ 技術棧
+
+Python · ETL／爬蟲 · 圖表繪製 · Word／PDF 報告生成 · PowerShell 啟動腳本 · 單元測試
+
+---
 
 ---
 
