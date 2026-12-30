@@ -55,13 +55,26 @@ def plot_fig1_2(df_op: pd.DataFrame, out_path: Path) -> Path:
     intake = df_op["取水口取水量(cms)"].to_numpy(dtype=float)
     intake_silt = df_op["取水口取水+防淤隧道放水量(cms)"].to_numpy(dtype=float)
 
-    # Top: Water level
+    # Top: Water level (keep 179.6..180.8 for 0822 range, auto-scale if outside)
     ax_top.plot(t, wl, color="black", linewidth=1.8, label="水庫水位")
     ax_top.axhline(180.0, color="gray", linestyle=(0, (6, 6)), linewidth=1.1)
-    ax_top.set_ylim(179.6, 180.85)
-    ax_top.set_yticks([179.6, 180.0, 180.4, 180.8])
-    ax_top.set_yticklabels(["179.6", "180", "180.4", "180.8"], fontsize=8)
-    ax_top.set_yticks(np.arange(179.6, 180.85, 0.2), minor=True)
+    wl_lo = float(min(np.nanmin(wl), 180.0))
+    wl_hi = float(max(np.nanmax(wl), 180.0))
+    if 179.6 <= wl_lo and wl_hi <= 180.8:
+        ax_top.set_ylim(179.6, 180.85)
+        ax_top.set_yticks([179.6, 180.0, 180.4, 180.8])
+        ax_top.set_yticklabels(["179.6", "180", "180.4", "180.8"], fontsize=8)
+        ax_top.set_yticks(np.arange(179.6, 180.85, 0.2), minor=True)
+    else:
+        step_wl = 0.2 if (wl_hi - wl_lo) <= 1.2 else 0.5
+        y_lo = float(np.floor(wl_lo / step_wl) * step_wl)
+        y_hi = float(np.ceil(wl_hi / step_wl) * step_wl)
+        if y_hi - y_lo < step_wl:
+            y_hi = y_lo + step_wl
+        ax_top.set_ylim(y_lo, y_hi + step_wl * 0.1)
+        ticks_wl = np.arange(y_lo, y_hi + step_wl * 0.01, step_wl)
+        ax_top.set_yticks(ticks_wl)
+        ax_top.set_yticklabels([f"{v:.1f}" if abs(v - round(v)) > 1e-6 else f"{int(round(v))}" for v in ticks_wl], fontsize=8)
     ax_top.set_ylabel("水庫水位 (El. m)", fontsize=10)
     _clean_axes(ax_top)
     ax_top.spines["bottom"].set_visible(False)
@@ -79,9 +92,22 @@ def plot_fig1_2(df_op: pd.DataFrame, out_path: Path) -> Path:
     ax_bot.plot(t, outflow, color="#FF00FF", linestyle="-", linewidth=1.6, zorder=5)
     ax_bot.plot(t, inflow, color="#0000FF", linestyle="-", linewidth=1.8, zorder=6)
 
-    ax_bot.set_ylim(0, 700)
-    ax_bot.set_yticks(range(0, 701, 100))
-    ax_bot.set_yticks(range(0, 701, 50), minor=True)
+    max_q = float(max(np.nanmax(inflow), np.nanmax(outflow), np.nanmax(intake_silt), 1.0))
+    if 450.0 < max_q <= 700.0:
+        y_top, step_q = 700, 100
+    else:
+        if max_q <= 60:
+            step_q = 10
+        elif max_q <= 140:
+            step_q = 20
+        elif max_q <= 350:
+            step_q = 50
+        else:
+            step_q = 100
+        y_top = int(np.ceil(max_q * 1.25 / step_q) * step_q)
+    ax_bot.set_ylim(0, y_top)
+    ax_bot.set_yticks(range(0, y_top + 1, step_q))
+    ax_bot.set_yticks(range(0, y_top + 1, max(1, step_q // 2)), minor=True)
     ax_bot.tick_params(axis="y", labelsize=8)
     ax_bot.set_ylabel("水庫進出水流量 (m³/s)", fontsize=10)
     _clean_axes(ax_bot)
@@ -230,21 +256,42 @@ def plot_fig3_1(df_stations: pd.DataFrame, out_path: Path) -> Path:
     )
 
     fig, ax = plt.subplots(figsize=(7.8, 6.8))
-    levels_fill = np.arange(580, 730, 5)
-    cf = ax.contourf(gx, gy, gz, levels=levels_fill, cmap=surfer_rainbow, extend="both")
-
-    # Contour lines every 5 mm (thin) and every 25 mm (thick + labeled)
-    ax.contour(gx, gy, gz, levels=levels_fill, colors="black", linewidths=0.45)
-    major_levels = np.arange(580, 730, 25)
-    cs_maj = ax.contour(gx, gy, gz, levels=major_levels, colors="black", linewidths=1.1)
-    ax.clabel(cs_maj, fmt="%d", fontsize=8, inline=True)
+    vmin, vmax = float(vals.min()), float(vals.max())
+    cf = None
+    if 570.0 <= vmin and vmax <= 730.0 and (vmax - vmin) >= 50.0:
+        levels_fill = np.arange(580, 730, 5)
+        cf = ax.contourf(gx, gy, gz, levels=levels_fill, cmap=surfer_rainbow, extend="both")
+        ax.contour(gx, gy, gz, levels=levels_fill, colors="black", linewidths=0.45)
+        major_levels = np.arange(580, 730, 25)
+        cs_maj = ax.contour(gx, gy, gz, levels=major_levels, colors="black", linewidths=1.1)
+        ax.clabel(cs_maj, fmt="%d", fontsize=8, inline=True)
+        cbar_ticks = np.arange(580, 721, 10)
+    elif (vmax - vmin) < 1.0:
+        ax.set_facecolor("#EFE8FF")
+        ax.text(
+            0.5, 0.96, f"本期間各站總雨量為 {vmin:.1f} ~ {vmax:.1f} mm（無顯著空間梯度）",
+            transform=ax.transAxes, ha="center", va="top", fontsize=9,
+            bbox=dict(boxstyle="round,pad=0.3", facecolor="white", edgecolor="#666666"),
+        )
+        cbar_ticks = None
+    else:
+        lo = float(np.floor(vmin))
+        hi = float(np.ceil(vmax))
+        levels_fill = np.linspace(lo, hi, 26)
+        cf = ax.contourf(gx, gy, gz, levels=levels_fill, cmap=surfer_rainbow, extend="both")
+        ax.contour(gx, gy, gz, levels=levels_fill, colors="black", linewidths=0.45)
+        major_levels = np.linspace(lo, hi, 6)
+        cs_maj = ax.contour(gx, gy, gz, levels=major_levels, colors="black", linewidths=1.1)
+        ax.clabel(cs_maj, fmt="%.0f" if (hi - lo) >= 10 else "%.1f", fontsize=8, inline=True)
+        cbar_ticks = np.linspace(lo, hi, 9)
 
     # Plot station markers and labels
     ax.scatter(lons, lats, marker="^", color="black", s=35, zorder=5)
     for _, row in df_stations.iterrows():
         offset = (-6, 5) if "北寮" in row["name"] else (4, 3)
+        label = row["name"] if (570.0 <= vmin and vmax <= 730.0 and (vmax - vmin) >= 50.0) else f"{row['name']}\n({row['total_rain_mm']:.1f} mm)"
         ax.annotate(
-            row["name"],
+            label,
             (row["lon"], row["lat"]),
             textcoords="offset points",
             xytext=offset,
@@ -259,9 +306,10 @@ def plot_fig3_1(df_stations: pd.DataFrame, out_path: Path) -> Path:
     ax.set_yticks(np.arange(23.06, 23.261, 0.02))
     ax.tick_params(labelsize=8, top=True, right=True, direction="out")
 
-    cbar = fig.colorbar(cf, ax=ax, shrink=0.75, pad=0.06)
-    cbar.set_ticks(np.arange(580, 721, 10))
-    cbar.ax.tick_params(labelsize=8)
+    if cf is not None and cbar_ticks is not None:
+        cbar = fig.colorbar(cf, ax=ax, shrink=0.75, pad=0.06)
+        cbar.set_ticks(cbar_ticks)
+        cbar.ax.tick_params(labelsize=8)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, bbox_inches="tight", dpi=300)

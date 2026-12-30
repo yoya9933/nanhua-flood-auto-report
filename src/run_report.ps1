@@ -35,13 +35,16 @@ Write-Host ""
 
 $StartDate = (Read-Host "請輸入開始日期 (YYYY-MM-DD，直接按 Enter 使用自動偵測)").Trim()
 $EndDate = ""
+$EventName = ""
 if ($StartDate -ne "") {
     $EndDate = (Read-Host "請輸入結束日期 (YYYY-MM-DD)").Trim()
+    $EventName = (Read-Host "請輸入事件名稱 (直接按 Enter 自動命名)").Trim()
 }
 
 $ArgsList = @("-m", "auto_report.run_all")
 if ($StartDate -ne "") { $ArgsList += @("--start", $StartDate) }
 if ($EndDate -ne "") { $ArgsList += @("--end", $EndDate) }
+if ($EventName -ne "") { $ArgsList += @("--event-name", $EventName) }
 
 Write-Host ""
 Write-Host "[執行中] 正在產出數據、圖表與 Word/PDF 報告..."

@@ -11,7 +11,7 @@ if __package__ is None:
 
 import pandas as pd
 
-from auto_report.build_template import build_report_template
+from auto_report.build_template import BASE_REPORT_PATH, build_base_report_docx, build_report_template
 from auto_report.charts import generate_all_charts
 from auto_report.config import DATA_DIR, EVENT_END, EVENT_START, OUTPUT_DIR, PLOT_REF_DIR
 from auto_report.crawler.codis_rain import download_codis_rainfall
@@ -35,6 +35,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--start", default=None, help="Event start date (YYYY-MM-DD). Omit to auto-detect.")
     parser.add_argument("--end", default=None, help="Event end date (YYYY-MM-DD). Omit to auto-detect.")
+    parser.add_argument("--event-name", default=None, help="Optional custom event name for report title/captions.")
     parser.add_argument(
         "--no-auto-download",
         action="store_true",
@@ -131,12 +132,14 @@ def main(argv: list[str] | None = None) -> int:
         start_date=start_date,
         end_date=end_date,
         data_dir=data_dir,
+        event_name=args.event_name,
     )
     summary_path = export_event_summary(summary, out_dir=report_dir)
     print(f"  Exported: {summary_path}")
 
     print("\n[5/6] Running Module 4c (Build Jinja2 Report Template) ...")
-    tpl_path = build_report_template()
+    build_base_report_docx(BASE_REPORT_PATH)
+    tpl_path = build_report_template(BASE_REPORT_PATH)
     print(f"  Template: {tpl_path}")
 
     print("\n[6/6] Running Module 4d (Render DOCX & Export PDF) ...")

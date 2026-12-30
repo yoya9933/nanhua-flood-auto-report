@@ -141,7 +141,7 @@ def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
     # Title
     _add_styled_paragraph(
         doc,
-        "115年「0822低壓帶與西南風」事件防汛檢討報告",
+        "{{ report_title }}",
         size_pt=18,
         bold=True,
         align=WD_ALIGN_PARAGRAPH.CENTER,
@@ -152,30 +152,14 @@ def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
     # Chapter 1
     _add_styled_paragraph(doc, "第一章 事件歷程說明", size_pt=15, bold=True, space_before=10, space_after=6)
     _add_styled_paragraph(doc, "一、豪雨動態", size_pt=13, bold=True, space_before=6, space_after=4)
-    _add_styled_paragraph(
-        doc,
-        "115 年 8 月下旬臺灣處於一個大範圍的季風低壓帶（季風槽）內，環境大氣結構極不穩定，隨著太平洋上數個低壓系統及颱風（如沙德爾等）的發展與移動，順勢牽引低壓帶南側強盛的暖濕西南風源源不絕地往臺灣輸送水氣，中央氣象署（後稱氣象署）於民國 115 年 8 月 22 日 17 時，正式發布「0822 低壓帶及西南風豪雨事件」劇烈豪雨作業。另，原位於臺灣西南部的局地低氣壓，於 8 月 23 日傍晚進一步增強並被氣象署升格為熱帶性低氣壓（位於嘉義至臺南近海），更加劇了南部地區的偏強西南風與對流發展。",
-        first_line_indent_cm=0.85,
-    )
-    _add_styled_paragraph(
-        doc,
-        "低壓帶外圍的強東南風（強風軸）也在此時往臺灣東半部靠近，形成兩側夾擊，導致中南部及東半部迎來「降雨紫爆」的最高峰。8 月 23 日至 24 日為本次事件降雨最顯著階段，第 24 號熱帶性低氣壓、低壓帶與偏強西南風共同影響，強降雨核心集中於臺南、高雄及屏東，並擴及嘉義、臺東及花蓮山區；其中高雄一度達超大豪雨等級，臺南、屏東及花蓮部分地區達大豪雨等級。連續強降雨造成中南部多處積淹水、道路及邊坡災情，中央災害應變中心於 8 月 24 日提升為二級開設。至 8 月 25 日西南風及低壓帶影響逐漸減弱，主要雨勢開始緩和，惟因前期累積雨量甚高、土壤含水量已接近飽和，南部及東部山區仍具有土石流、崩塌及溪水暴漲風險，後續防災作業並銜接沙德爾颱風整備。",
-        first_line_indent_cm=0.85,
-    )
-    _add_styled_paragraph(
-        doc,
-        "氣象署於 0822 低壓帶與西南風事件期間，對南水分署轄區發布共 9 次豪雨以上特報，其中包含 2 次豪雨特報、2 次大豪雨特報、5 次超大豪雨特報。",
-        first_line_indent_cm=0.85,
-    )
-    _add_styled_paragraph(
-        doc,
-        "本次 0822 低壓帶及偏強西南風事件受低壓帶、西南風及旺盛對流系統影響，南部地區連續數日出現豪大雨，除具有持續性降雨特性外，亦伴隨短延時強降雨，氣象署事件總結雨量分布圖如圖 1-1。",
-        first_line_indent_cm=0.85,
-    )
-    _add_figure_slot(doc, "圖 1-1 中央氣象署 0822 低壓帶與西南風事件總結", with_dummy_image=False)
+    _add_styled_paragraph(doc, "{{ weather_intro_p1 }}", first_line_indent_cm=0.85)
+    _add_styled_paragraph(doc, "{{ weather_intro_p2 }}", first_line_indent_cm=0.85)
+    _add_styled_paragraph(doc, "{{ weather_intro_p3 }}", first_line_indent_cm=0.85)
+    _add_styled_paragraph(doc, "{{ weather_intro_p4 }}", first_line_indent_cm=0.85)
+    _add_figure_slot(doc, "圖 1-1 中央氣象署 {{ event_name }} 事件總結", with_dummy_image=False)
 
     _add_styled_paragraph(doc, "二、應變狀態", size_pt=13, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(doc, "因應此次事件，本計畫提供簡報相關時程彙整如表 1-1 所示。", first_line_indent_cm=0.85)
+    _add_styled_paragraph(doc, "因應此次事件，相關研判與歷程彙整如表 1-1 所示。", first_line_indent_cm=0.85)
     _add_styled_paragraph(doc, "表 1-1 事件協勤歷程狀態", size_pt=11, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
     t1_rows = [
         ["8月21日 08時 週五", "計畫團隊提供水情研判簡報(1)"],
@@ -193,20 +177,16 @@ def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
     _add_styled_paragraph(doc, "三、南化水庫水位歷程", size_pt=13, bold=True, space_before=8, space_after=4)
     _add_styled_paragraph(
         doc,
-        "統計前述 0822 低壓帶與西南風事件影響期間，自 8 月 21 日 1 時至 8 月 26 日 24 時止，南化水庫集水區內之累計總降雨量為 684 毫米。水庫之蓄水量自 8 月 21 日 1 時之 8,139.21 萬立方公尺(水位為標高 179.91 公尺)，至 8 月 26 日 24 時蓄水量為 8,037.31 萬立方公尺(水位為標高 179.69 公尺)，蓄水變化量為-101.90 萬立方公尺。因 0822 低壓帶與西南風事件帶來顯著降雨，因此管理單位積極開啟防淤隧道；另水庫供應南化淨水場及支援高雄之供水量，在 8 月 21 日 1 時至 8 月 26 日 24 時，溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 1,154、8,085、397 與 239 萬立方公尺，合計為 9,875 萬立方公尺。圖 1-2 所示為逐時之水庫集水區降雨、水庫進水流量、放水流量與水庫水位歷線。",
+        "統計「{{ event_name }}」期間，自 {{ event_start_zh }}至 {{ event_end_zh }}止，南化水庫集水區內之累計總降雨量為 {{ catchment_rainfall_mm }} 毫米。水庫之蓄水量自 {{ event_start_zh }}之 {{ initial_storage_mcm }} 萬立方公尺(水位為標高 {{ initial_water_level_m }} 公尺)，至 {{ event_end_zh }}蓄水量為 {{ final_storage_mcm }} 萬立方公尺(水位為標高 {{ final_water_level_m }} 公尺)，蓄水變化量為{{ storage_change_mcm }} 萬立方公尺。另水庫供應南化淨水場及支援高雄之供水量，在 {{ event_start_zh }}至 {{ event_end_zh }}，溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 {{ spillway_volume_mcm }}、{{ silt_flushing_volume_mcm }}、{{ tap_water_volume_mcm }} 與 {{ maopu_volume_mcm }} 萬立方公尺，合計為 {{ total_outflow_volume_mcm }} 萬立方公尺。圖 1-2 所示為逐時之水庫進水流量、放水流量與水庫水位歷線。",
         first_line_indent_cm=0.85,
     )
-    _add_figure_slot(doc, "圖 1-2 0822 低壓帶與西南風事件期間南化水庫水位及操作歷線圖")
+    _add_figure_slot(doc, "圖 1-2 {{ event_name }} 事件期間南化水庫水位及操作歷線圖")
 
     # Chapter 2
     _add_styled_paragraph(doc, "第二章 水情資訊統計及分析", size_pt=15, bold=True, space_before=12, space_after=6)
     _add_styled_paragraph(doc, "一、事件期間各項分析簡報與時間", size_pt=13, bold=True, space_before=6, space_after=4)
-    _add_styled_paragraph(
-        doc,
-        "本次事件於 8 月 21 日至 8 月 26 日提供簡報共計 6 次，內容包含：各國颱風路徑研判、歷史相似路徑颱風之雨量、預估轄區水庫降雨堰壩預報資訊、降雨趨勢研判、綜合研判分析及水庫運轉建議、水庫排砂運轉策略分析等。降雨情勢與研判簡報提供時間如表 2-1。",
-        first_line_indent_cm=0.85,
-    )
-    _add_styled_paragraph(doc, "表 2-1 0822 低壓帶與西南風事件提供之研判資料及時間表", size_pt=11, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
+    _add_styled_paragraph(doc, "{{ briefing_note }}", first_line_indent_cm=0.85)
+    _add_styled_paragraph(doc, "表 2-1 {{ event_name }} 事件提供之研判資料及時間表", size_pt=11, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
     _add_table(doc, ["時間", "事件協勤歷程"], t1_rows, [5.0, 11.0])
 
     _add_styled_paragraph(doc, "二、降雨預報產品", size_pt=13, bold=True, space_before=8, space_after=4)
@@ -227,28 +207,16 @@ def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
         _add_styled_paragraph(doc, item, first_line_indent_cm=0.4)
 
     _add_styled_paragraph(doc, "三、降雨趨勢分析", size_pt=13, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(
-        doc,
-        "圖 2-1 分別為本事件期間各時間點未來 72 小時預報降雨與實際發生累積雨量比對，以及未來 72 小時預報降雨誤差比對過程。圖 2-1 中紅色線段為各時間點 QPESUMS+WRF 模式所建議之未來 3 日降雨量，黑色圓圈則為本計畫提供簡報時刻時所提供之 QPESUMS+WRF 模式預報雨量，對比藍色線段則為各時間點上後續未來 3 日的實際總降雨量。預報成果顯示在事件初期模式預報尚稱具有參考性，然在事件中末期，雖然 QPESUMS+WRF 模式表現仍優異於美國 GFS 與歐洲 EC 模式，但各模式均顯著低估降雨，推論原因為西南氣流或西南風的方位與風速的些微偏差，對於空間上降雨熱區的變化即非常顯著，亦因此造成預報困難。圖 2-2 所示為 6 小時預報雨量與實際 6 小時累積雨量之比對，在事件後期仍有低估降雨的情況。但對於降雨發生時間仍有所掌握。",
-        first_line_indent_cm=0.85,
-    )
+    _add_styled_paragraph(doc, "{{ rain_trend_note }}", first_line_indent_cm=0.85)
     _add_figure_slot(doc, "圖 2-1 事件期間各時間點未來 72 小時預報降雨與實際累積雨量比對")
     _add_figure_slot(doc, "圖 2-2 事件期間各時間點未來 6 小時預報降雨與實際累積雨量比對")
 
     # Chapter 3
     _add_styled_paragraph(doc, "第三章 應變作為分析與建議", size_pt=15, bold=True, space_before=12, space_after=6)
     _add_styled_paragraph(doc, "一、水庫入庫流量趨勢分析", size_pt=13, bold=True, space_before=6, space_after=4)
-    _add_styled_paragraph(
-        doc,
-        "本次事件期間，依南化水庫集水區內之各雨量站觀測雨量計算(8/21 01:00~ 8/26 24:00)，水庫集水區平均總降雨量為 684 毫米，圖 3-1 所示為事件期間之總雨量空間分佈圖，可知降雨中心集中在水庫中游東南側，應為西南風之吹拂所造成降雨。",
-        first_line_indent_cm=0.85,
-    )
+    _add_styled_paragraph(doc, "{{ ch3_spatial_desc }}", first_line_indent_cm=0.85)
     _add_figure_slot(doc, "圖 3-1 事件期間南化水庫總雨量空間分佈圖")
-    _add_styled_paragraph(
-        doc,
-        "8/21 01:00~ 8/26 24:00 期間南化水庫觀測本流入流總體積為 9,768 萬立方公尺，扣除降雨發生前水庫進水流量(視為基流)後，依據前述總雨量計算之逕流係數約 1.28。圖 3-2 所示為事件期間之逐時降雨與水庫進水流量歷線圖，圖中亦展示本計畫使用降雨逕流模式依據觀測雨量的模擬逕流量，顯示模擬效率係數約有 0.92，觀測與模擬洪峰流量分別為 676 與 621 秒立方公尺，觀測與模擬之洪峰發生時間各為 8月 24 日 7 時與 6 時，洪峰流量誤差約 55 秒立方公尺，誤差百分比約 8％，顯示趨勢上的模擬成效良好。",
-        first_line_indent_cm=0.85,
-    )
+    _add_styled_paragraph(doc, "{{ ch3_runoff_desc }}", first_line_indent_cm=0.85)
     _add_figure_slot(doc, "圖 3-2 事件期間南化水庫降雨與進流歷線圖")
     _add_styled_paragraph(
         doc,
@@ -280,20 +248,12 @@ def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
     _add_styled_paragraph(doc, "(一)水庫實際運轉過程", size_pt=12, bold=True, space_before=4, space_after=4)
     _add_styled_paragraph(
         doc,
-        "統計前述影響期間，自 8 月 21 日 1 時至 8 月 26 日 24 時止，南化水庫集水區內之累計總降雨量為 684 毫米。水庫之蓄水量自 8 月 21 日 1 時之 8,139.21 萬立方公尺(水位為標高 179.91 公尺)，至 8 月 26 日 24 時蓄水量為 8,037.31 萬立方公尺(水位為標高 179.69 公尺)，蓄水變化量為-101.90 萬立方公尺。因 0822 低壓帶與西南風事件帶來顯著降雨，因此管理單位積極開啟防淤隧道；另水庫供應南化淨水場及支援高雄之供水量，在 8 月 21 日 1 時至 8 月 26 日 24 時間溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 1,154、8,085、397 與 239 萬立方公尺，合計為 9,875 萬立方公尺。",
+        "統計前述影響期間，自 {{ event_start_zh }}至 {{ event_end_zh }}止，南化水庫集水區內之累計總降雨量為 {{ catchment_rainfall_mm }} 毫米。水庫之蓄水量自 {{ event_start_zh }}之 {{ initial_storage_mcm }} 萬立方公尺(水位為標高 {{ initial_water_level_m }} 公尺)，至 {{ event_end_zh }}蓄水量為 {{ final_storage_mcm }} 萬立方公尺(水位為標高 {{ final_water_level_m }} 公尺)，蓄水變化量為{{ storage_change_mcm }} 萬立方公尺。另水庫供應南化淨水場及支援高雄之供水量，在 {{ event_start_zh }}至 {{ event_end_zh }}間溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 {{ spillway_volume_mcm }}、{{ silt_flushing_volume_mcm }}、{{ tap_water_volume_mcm }} 與 {{ maopu_volume_mcm }} 萬立方公尺，合計為 {{ total_outflow_volume_mcm }} 萬立方公尺。",
         first_line_indent_cm=0.85,
     )
-    _add_styled_paragraph(
-        doc,
-        "本場事件決策之防淤隧道開啟時機，因洪水發生前，水庫水位已近滿水位，又 8 月 21 日晚間～22 日凌晨間均遭逢顯著降雨，因此決策於 8 月 22 日 10 時開啟防淤隧道，實際運轉亦如建議，於當日 10 時開始放水，並至 15 時提升至 200cms，隨後至 8 月 29 日 14 時關閉，事件結束期間均維持防淤隧道開啟，最大放水流量為 550 cms，水庫水位則調控介於標高 179.62～180.66 公尺之間。",
-        first_line_indent_cm=0.85,
-    )
-    _add_styled_paragraph(
-        doc,
-        "因積極開啟防淤隧道放水，因此大幅降低溢洪道溢流量，僅佔總放流河道水量之 11.7%；另 81.8%放流均係由防淤隧道放出。圖 3-9 所示為逐時之水庫集水區降雨、水庫進水流量、放水流量與水庫水位歷線，亦可觀察出防淤隧道即時機動隨入流量增減而調控放水之過程。",
-        first_line_indent_cm=0.85,
-    )
-    _add_figure_slot(doc, "圖 3-9 0822 低壓帶與西南風事件期間南化水庫水位及操作歷線圖")
+    _add_styled_paragraph(doc, "{{ silt_operation_desc }}", first_line_indent_cm=0.85)
+    _add_styled_paragraph(doc, "{{ outflow_share_desc }}", first_line_indent_cm=0.85)
+    _add_figure_slot(doc, "圖 3-9 {{ event_name }} 事件期間南化水庫水位及操作歷線圖")
 
     _add_styled_paragraph(doc, "(二)洪水期間水庫運轉建議與檢討", size_pt=12, bold=True, space_before=8, space_after=4)
     _add_styled_paragraph(
@@ -323,40 +283,24 @@ def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
         _add_figure_slot(doc, cap)
 
     _add_styled_paragraph(doc, "三、水庫入砂濃度與排砂條件檢核", size_pt=13, bold=True, space_before=8, space_after=4)
+    _add_styled_paragraph(doc, "{{ ch3_sediment_desc }}", first_line_indent_cm=0.85)
     _add_styled_paragraph(
         doc,
-        "參考計畫共同投標之陽明交通大學團隊之觀測成果，關山九號橋站於 8 月 21 日 1 時初始觀測濃度即超過 1 萬 ppm，且維持至 8 月 21 日 16 時前均超過 1 萬 ppm。最高濃度達 13,861 ppm。",
-        first_line_indent_cm=0.85,
-    )
-    _add_styled_paragraph(
-        doc,
-        "圖 3-16 所示為本計畫與前期參考降雨、蓄水、泥砂濃度等條件下所綜合建議之排砂操作決策流程，因歷年洪水事件於防淤隧道入口前的 H13 浮台觀測濃度若能超過 4,000 ppm，顯示洪水尺度足夠因此後續濃度會逐漸攀升，以此推論關山九號橋處濃度應超過 8,000 ppm，再由泥砂濃度與河道流量，以及河道流量與水位間的率定關係，擬定可以開啟排砂的門檻為關山九號橋河道水位超過標高 189.8 公尺。綜觀本事件期間的關山九號橋相關資料，於 8/21 日 1 時起關山九號橋濃度(11448 ppm)、關山橋水位則於 8/23 日 6 時(189.8)即達到門檻，南化水庫總入流量於 8/23 下午 13 時亦逐漸提昇超過每秒 300 立方公尺。研判在前述時段關山九號橋址處之濃度均應有達成圖 3-16 的條件，本計畫亦均有即時通報主辦單位。",
+        "圖 3-16 所示為本計畫參考降雨、蓄水與泥砂濃度條件所建議之防淤隧道排砂操作決策流程：當進入颱風或豪雨情況且關山九號橋或 H13 浮台達到啟動門檻時，依序執行警告性放水與調節性放水。",
         first_line_indent_cm=0.85,
     )
     _add_figure_slot(doc, "圖 3-16 防淤隧道啟動放水標準作業程序", with_dummy_image=False)
 
     # Chapter 4
     _add_styled_paragraph(doc, "第四章 事件總結", size_pt=15, bold=True, space_before=12, space_after=6)
+    _add_styled_paragraph(doc, "{{ ch4_p1 }}", first_line_indent_cm=0.4)
+    _add_styled_paragraph(doc, "{{ ch4_p2 }}", first_line_indent_cm=0.4)
     _add_styled_paragraph(
         doc,
-        "1. 彙整降雨預報資訊，顯示在事件初期模式預報尚具有參考性，然在事件中末期，雖然 QPESUMS+WRF 模式表現仍優異於美國 GFS 與歐洲 EC 模式，但各模式於多數時間均顯著低估降雨，推論原因為西南氣流或西南風的方位與風速的些微偏差，對於空間上降雨熱區的變化即非常顯著，亦因此造成預報困難。但預報模式對於降雨發生時間仍有所掌握。",
+        "3. 水庫之蓄水量自 {{ event_start_zh }}之 {{ initial_storage_mcm }} 萬立方公尺(水位為標高 {{ initial_water_level_m }} 公尺)，至 {{ event_end_zh }}蓄水量為 {{ final_storage_mcm }} 萬立方公尺(水位為標高 {{ final_water_level_m }} 公尺)，蓄水變化量為{{ storage_change_mcm }} 萬立方公尺。在 {{ event_start_zh }}至 {{ event_end_zh }}間溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 {{ spillway_volume_mcm }}、{{ silt_flushing_volume_mcm }}、{{ tap_water_volume_mcm }} 與 {{ maopu_volume_mcm }} 萬立方公尺，合計為 {{ total_outflow_volume_mcm }} 萬立方公尺。",
         first_line_indent_cm=0.4,
     )
-    _add_styled_paragraph(
-        doc,
-        "2. 8/21 01:00~ 8/26 24:00 期間南化水庫觀測本流入流總體積為 9,768 萬立方公尺，扣除降雨發生前水庫進水流量(視為基流)後，依據前述總雨量計算之逕流係數約 1.28。本計畫使用降雨逕流模式依據觀測雨量的模擬逕流量，顯示模擬效率係數約有 0.92，觀測與模擬洪峰流量分別為 676 與 621 秒立方公尺，觀測與模擬之洪峰發生時間各為 8 月 24 日 7 時與 6 時，洪峰流量誤差約 55 秒立方公尺，誤差百分比約 8％，顯示趨勢上的模擬成效良好。",
-        first_line_indent_cm=0.4,
-    )
-    _add_styled_paragraph(
-        doc,
-        "3. 水庫之蓄水量自 8 月 21 日 1 時之 8,139.21 萬立方公尺(水位為標高 179.91 公尺)，至 8 月 26 日 24 時蓄水量為 8,037.31 萬立方公尺(水位為標高 179.69 公尺)，蓄水變化量為-101.90 萬立方公尺。因 0822 低壓帶與西南風事件帶來顯著降雨，因此管理單位積極開啟防淤隧道；另水庫供應南化淨水場及支援高雄之供水量，在 8 月 21 日 1 時至 8 月 26 日 24 時間溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 1,154、8,085、397 與 239 萬立方公尺，合計為 9,875 萬立方公尺。",
-        first_line_indent_cm=0.4,
-    )
-    _add_styled_paragraph(
-        doc,
-        "4. 因積極開啟防淤隧道放水，因此大幅降低溢洪道溢流量，僅佔總放流河道水量之 11.7%；另 81.8%放流均係由防淤隧道放出，除了儘量排除入庫泥砂外，對於壩前取水口含砂濃度之控制亦得宜。",
-        first_line_indent_cm=0.4,
-    )
+    _add_styled_paragraph(doc, "{{ ch4_p4 }}", first_line_indent_cm=0.4)
 
     doc.save(out_path)
     return out_path

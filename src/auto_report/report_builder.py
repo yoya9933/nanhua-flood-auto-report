@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from docx import Document
 from docx.shared import Cm
 from docxtpl import DocxTemplate, InlineImage
 
@@ -23,6 +24,28 @@ FIGURE_FILE_MAP: dict[str, str] = {
     "fig_3_9": "fig1_2.png",
     **{f"fig_3_{i}": f"fig3_{i}.png" for i in range(10, 16)},
 }
+
+
+def _sanitize_tables_for_custom_event(docx_path: Path, summary: dict[str, Any]) -> None:
+    """Replace 0822-specific rows in tables 0..3 with current-event placeholders when not 0822."""
+    if summary.get("is_reference_0822", True):
+        return
+    doc = Document(str(docx_path))
+    span = f"{summary.get('event_start_zh', '')} 至 {summary.get('event_end_zh', '')}"
+    replacements = [
+        [span, f"本區間無專案應變簡報紀錄（累計雨量 {summary.get('catchment_rainfall_mm', 0)} 毫米）"],
+        [span, f"本區間無專案簡報紀錄（總入流 {summary.get('inflow_volume_mcm', 0)} 萬立方公尺）"],
+        [span, "本區間未執行即時逕流預測模式", f"最大入流 {summary.get('max_inflow_cms', 0)} cms"],
+        [span, span, f"未匯入簡報策略紀錄；期間最大防淤放水 {summary.get('max_silt_flushing_cms', 0)} cms"],
+    ]
+    for tbl, new_row in zip(doc.tables, replacements):
+        while len(tbl.rows) > 2:
+            tbl._tbl.remove(tbl.rows[-1]._tr)
+        if len(tbl.rows) == 2:
+            for c_idx, val in enumerate(new_row):
+                if c_idx < len(tbl.rows[1].cells):
+                    tbl.rows[1].cells[c_idx].text = val
+    doc.save(str(docx_path))
 
 
 def export_pdf_via_word_com(docx_path: Path, pdf_path: Path, timeout_sec: int = 30) -> bool:
@@ -96,6 +119,7 @@ def build_report(
     out_docx = out_dir / docx_name
     tpl.render(context)
     tpl.save(str(out_docx))
+    _sanitize_tables_for_custom_event(out_docx, summary)
 
     out_pdf: Path | None = None
     if export_pdf:
