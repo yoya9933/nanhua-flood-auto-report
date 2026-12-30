@@ -64,11 +64,27 @@ auto_report\.venv\Scripts\python.exe -m auto_report.crawler --start 2026-08-21 -
 
 ## 3. 模組 2～4：一鍵產出數據、全部圖表與 Word/PDF 報告
 
+### 方式 A：滑鼠雙擊（最簡單）
+直接點兩下 `auto_report\點兩下產報告.bat`：
+- 若為新電腦首次執行，會自動建立 `.venv` 並安裝套件。
+- 畫面會顯示從 `2.資料/水庫運轉/` 自動偵測到的事件起迄日期（直接按 **Enter** 即可沿用，或自行輸入 `YYYY-MM-DD` 覆寫）。
+- 完成後自動開啟 `auto_report/output/` 資料夾。
+
+### 方式 B：PowerShell 指令
 確認 `2.資料/`、`3.tank_model/`、`4.諮詢簡報歷程/`、`5.繪圖/` 資料就緒後執行：
 
 ```powershell
+# 自動偵測 2.資料/水庫運轉/ 日期區間
 auto_report\.venv\Scripts\python.exe auto_report\run_all.py
+
+# 或手動指定起迄日期
+auto_report\.venv\Scripts\python.exe auto_report\run_all.py --start 2026-08-21 --end 2026-08-26
 ```
+
+### 資料區間如何界定？
+1. **預設自動偵測**：掃描 `2.資料/水庫運轉/南化水庫運轉日報表_YYYY年MM月DD日.xls` 的檔名日期，自動取最早～最晚日期（每一日皆擷取 `1～24 時`，即起始日 `01:00` 至結束日隔天 `00:00`）。
+2. **手動指定**：執行 `.bat` 時輸入自訂日期，或加上 `--start` / `--end` 參數覆寫。
+3. **備援預設值**：若找不到日報表，才退回 `config.py` 的 `EVENT_START` / `EVENT_END`。
 
 輸出結果位於 `auto_report/output/`：
 - `output.csv`、`coordinates.dat`（標準化水庫運轉與測站雨量數據）

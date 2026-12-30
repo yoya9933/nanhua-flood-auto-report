@@ -315,11 +315,28 @@ def parse_sediment_hourly(sed_dir: Path) -> pd.DataFrame:
     return out.sort_values("時間").reset_index(drop=True)
 
 
+def detect_event_date_range(op_dir: Path | None = None) -> tuple[str, str]:
+    """Scan daily operation reports (南化水庫運轉日報表_YYYY年MM月DD日.xls) for min/max dates."""
+    target_dir = op_dir or (DATA_DIR / "水庫運轉")
+    dates: list[str] = []
+    if target_dir.exists():
+        for fpath in target_dir.glob("南化水庫運轉日報表_*.xls"):
+            m = re.search(r"(\d{4})年(\d{2})月(\d{2})日", fpath.name)
+            if m:
+                dates.append(f"{m.group(1)}-{m.group(2)}-{m.group(3)}")
+    if not dates:
+        return EVENT_START, EVENT_END
+    return min(dates), max(dates)
+
+
 def build_event_dataset(
-    start_date: str = EVENT_START,
-    end_date: str = EVENT_END,
+    start_date: str | None = None,
+    end_date: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Run full ETL on 2.資料/ and return (df_output, df_stations_total)."""
+    auto_start, auto_end = detect_event_date_range()
+    start_date = start_date or auto_start
+    end_date = end_date or auto_end
     df_op = parse_reservoir_operation(DATA_DIR / "水庫運轉", start_date, end_date)
     df_twc = parse_twc_rainfall(DATA_DIR / "雨量")
     df_codis = parse_codis_rainfall(DATA_DIR / "雨量", start_date, end_date)
