@@ -1,48 +1,70 @@
-"""Module 4c: Build reusable Jinja2 template report_template.docx from base_report.docx."""
+"""Build the official base Word document and Jinja2 docxtpl template.
+
+Generates:
+1. ``auto_report/templates/base_report.docx`` (official A4 multi-section layout,
+   標楷體 + Times New Roman typography, gray-header tables, section footers).
+2. ``auto_report/templates/report_template.docx`` (Jinja2-templated ``docxtpl``
+   source with dynamic text, stats, tables, and image placeholders).
+"""
+
 from __future__ import annotations
 
-import io
-import re
-import struct
-import zlib
+import shutil
 from pathlib import Path
+from typing import Iterable
 
 from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.section import WD_SECTION
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Cm, Pt
+from PIL import Image, ImageDraw
 
-from .config import BASE_DIR, TEMPLATES_DIR
+from auto_report.config import TEMPLATES_DIR
 
 BASE_REPORT_PATH = TEMPLATES_DIR / "base_report.docx"
 REPORT_TEMPLATE_PATH = TEMPLATES_DIR / "report_template.docx"
+STATIC_DIR = TEMPLATES_DIR / "static"
+TOC_PLACEHOLDER = "[[TOC_ENTRIES]]"
 
-def _make_dummy_png() -> bytes:
-    def _chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+# Figures mapped in the template: (placeholder_key, caption_prefix, caption_title, width_cm)
+TEMPLATE_FIGURES: list[tuple[str, str, str, float]] = [
+    ("fig_1_1", "圖 1-1", "中央氣象署 {{ event_name }}事件總結", 14.2),
+    ("fig_1_2", "圖 1-2", "{{ event_name }}事件期間南化水庫水位及操作歷線圖", 14.2),
+    ("fig_2_1", "圖 2-1", "{{ event_name }}事件南化水庫各雨量站觀測雨量與預報雨量比較圖", 14.2),
+    ("fig_2_2", "圖 2-2", "{{ event_name }}事件期間水庫進流量比較圖", 14.2),
+    ("fig_3_1", "圖 3-1", "南化水庫集水區與鄰近氣象站分佈圖", 13.8),
+    ("fig_3_2", "圖 3-2", "{{ event_name }}事件雨量站網平均時雨量分析", 14.2),
+    ("fig_3_3", "圖 3-3", "TANK 模式降雨-逕流模擬結果比較", 14.2),
+    ("fig_3_4", "圖 3-4", "不同時期南化水庫進流量與濁度變化關係", 14.2),
+    ("fig_3_5", "圖 3-5", "不同時期濁度與總累積入流量變化關係", 14.2),
+    ("fig_3_6", "圖 3-6", "{{ event_name }}事件上游雨量站雨量與關山站水位變化比較", 14.2),
+    ("fig_3_7", "圖 3-7", "南化水庫大壩與關山水位計監測濁度歷線圖", 14.2),
+    ("fig_3_8", "圖 3-8", "南化水庫壩址濁度、溢流及防淤隧道濁度比較圖", 14.2),
+    ("fig_3_9", "圖 3-9", "{{ event_name }}事件期間南化水庫水位及操作歷線圖", 14.2),
+    ("fig_3_10", "圖 3-10", "南化水庫於事件期間進水流量與高屏堰放流量百分比比較", 14.2),
+    ("fig_3_11", "圖 3-11", "防淤隧道排放體積濃度與水庫水位歷線比較", 14.2),
+    ("fig_3_12", "圖 3-12", "溢流堰排放體積濃度與水庫水位歷線比較", 14.2),
+    ("fig_3_13", "圖 3-13", "防淤隧道與溢流堰排放體積濃度比較", 14.2),
+    ("fig_3_14", "圖 3-14", "防淤隧道與溢流堰排放累積總排砂量比較", 14.2),
+    ("fig_3_15", "圖 3-15", "防淤隧道與溢流堰單位時間排砂量歷線比較", 14.2),
+    ("fig_3_16", "圖 3-16", "南化水庫防淤隧道操作策略流程圖", 14.0),
+]
 
-    ihdr = _chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
-    idat = _chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff\xff"))
-    iend = _chunk(b"IEND", b"")
-    return b"\x89PNG\r\n\x1a\n" + ihdr + idat + iend
+CONTENT_WIDTH_CM = 21.0 - 3.17 * 2  # 14.66 cm
 
 
-_DUMMY_PNG = _make_dummy_png()
-
-# Figures to replace with {{ fig_X_Y }}
-TEMPLATE_FIGURES = {
-    (1, 1): "fig_1_1",
-    (1, 2): "fig_1_2",
-    (2, 1): "fig_2_1",
-    (2, 2): "fig_2_2",
-    **{(3, i): f"fig_3_{i}" for i in range(1, 17)},
-}
-
-
-def _set_run_font(run, font_name: str = "標楷體", size_pt: float = 12, bold: bool = False) -> None:
-    run.font.name = font_name
+def _set_run_font(
+    run,
+    font_name: str = "標楷體",
+    ascii_font: str = "Times New Roman",
+    size_pt: float = 14,
+    bold: bool = False,
+) -> None:
+    """Apply East Asian (標楷體) + Latin (Times New Roman) font and size to a run."""
+    run.font.name = ascii_font
     run.font.size = Pt(size_pt)
     run.bold = bold
     rPr = run._element.get_or_add_rPr()
@@ -50,353 +72,747 @@ def _set_run_font(run, font_name: str = "標楷體", size_pt: float = 12, bold: 
     if rFonts is None:
         rFonts = OxmlElement("w:rFonts")
         rPr.insert(0, rFonts)
+    rFonts.set(qn("w:ascii"), ascii_font)
+    rFonts.set(qn("w:hAnsi"), ascii_font)
+    rFonts.set(qn("w:cs"), ascii_font)
     rFonts.set(qn("w:eastAsia"), font_name)
 
 
-def _add_styled_paragraph(
+def _configure_styles(doc: Document) -> None:
+    """Configure Normal and Heading 1..3 styles to match the official PDF spec."""
+    normal = doc.styles["Normal"]
+    normal.font.name = "Times New Roman"
+    normal.font.size = Pt(14)
+    rPr = normal.element.get_or_add_rPr()
+    rFonts = rPr.find(qn("w:rFonts"))
+    if rFonts is None:
+        rFonts = OxmlElement("w:rFonts")
+        rPr.insert(0, rFonts)
+    rFonts.set(qn("w:ascii"), "Times New Roman")
+    rFonts.set(qn("w:hAnsi"), "Times New Roman")
+    rFonts.set(qn("w:cs"), "Times New Roman")
+    rFonts.set(qn("w:eastAsia"), "標楷體")
+
+    heading_specs = [
+        ("Heading 1", WD_ALIGN_PARAGRAPH.CENTER, 16, True, 0, 10, 0.0),
+        ("Heading 2", WD_ALIGN_PARAGRAPH.LEFT, 14, False, 8, 6, 0.0),
+        ("Heading 3", WD_ALIGN_PARAGRAPH.LEFT, 14, False, 6, 4, 1.0),
+    ]
+    for style_name, align, size_pt, bold, sb, sa, left_cm in heading_specs:
+        st = doc.styles[style_name]
+        st.font.name = "Times New Roman"
+        st.font.size = Pt(size_pt)
+        st.font.bold = bold
+        st_rPr = st.element.get_or_add_rPr()
+        st_rFonts = st_rPr.find(qn("w:rFonts"))
+        if st_rFonts is None:
+            st_rFonts = OxmlElement("w:rFonts")
+            st_rPr.insert(0, st_rFonts)
+        st_rFonts.set(qn("w:ascii"), "Times New Roman")
+        st_rFonts.set(qn("w:hAnsi"), "Times New Roman")
+        st_rFonts.set(qn("w:cs"), "Times New Roman")
+        st_rFonts.set(qn("w:eastAsia"), "標楷體")
+        pf = st.paragraph_format
+        pf.alignment = align
+        pf.space_before = Pt(sb)
+        pf.space_after = Pt(sa)
+        pf.left_indent = Cm(left_cm)
+        pf.keep_with_next = True
+
+
+def _configure_section(section, prefix: str, restart_numbering: bool = True) -> None:
+    """Set A4 page size, official margins, and unlinked centered section footer."""
+    section.page_width = Cm(21.0)
+    section.page_height = Cm(29.7)
+    section.top_margin = Cm(2.54)
+    section.bottom_margin = Cm(2.54)
+    section.left_margin = Cm(3.17)
+    section.right_margin = Cm(3.17)
+    section.header_distance = Cm(1.5)
+    section.footer_distance = Cm(1.5)
+
+    if restart_numbering:
+        sectPr = section._sectPr
+        pgNumType = sectPr.find(qn("w:pgNumType"))
+        if pgNumType is None:
+            pgNumType = OxmlElement("w:pgNumType")
+            sectPr.append(pgNumType)
+        pgNumType.set(qn("w:start"), "1")
+
+    footer = section.footer
+    footer.is_linked_to_previous = False
+    p = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+    p.text = ""
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+
+    r_pre = p.add_run(prefix)
+    _set_run_font(r_pre, size_pt=11, bold=False)
+
+    # Word PAGE field: <w:fldSimple w:instr=" PAGE "/>
+    r_begin = p.add_run()
+    _set_run_font(r_begin, size_pt=11, bold=False)
+    fld_begin = OxmlElement("w:fldChar")
+    fld_begin.set(qn("w:fldCharType"), "begin")
+    r_begin._element.append(fld_begin)
+
+    r_instr = p.add_run()
+    _set_run_font(r_instr, size_pt=11, bold=False)
+    instr_text = OxmlElement("w:instrText")
+    instr_text.set(qn("xml:space"), "preserve")
+    instr_text.text = " PAGE "
+    r_instr._element.append(instr_text)
+
+    r_sep = p.add_run()
+    _set_run_font(r_sep, size_pt=11, bold=False)
+    fld_sep = OxmlElement("w:fldChar")
+    fld_sep.set(qn("w:fldCharType"), "separate")
+    r_sep._element.append(fld_sep)
+
+    r_val = p.add_run("1")
+    _set_run_font(r_val, size_pt=11, bold=False)
+
+    r_end = p.add_run()
+    _set_run_font(r_end, size_pt=11, bold=False)
+    fld_end = OxmlElement("w:fldChar")
+    fld_end.set(qn("w:fldCharType"), "end")
+    r_end._element.append(fld_end)
+
+
+def _add_heading(doc: Document, text: str, level: int) -> None:
+    """Add Heading 1/2/3 with explicit run font formatting."""
+    p = doc.add_paragraph(style=f"Heading {level}")
+    size_pt = 16 if level == 1 else 14
+    bold = level == 1
+    run = p.add_run(text)
+    _set_run_font(run, size_pt=size_pt, bold=bold)
+
+
+def _add_body_paragraph(
     doc: Document,
-    text: str = "",
-    size_pt: float = 12,
-    bold: bool = False,
-    align: WD_ALIGN_PARAGRAPH | None = None,
-    space_before: float = 3,
+    text: str,
+    *,
+    first_line_cm: float = 1.0,
+    left_indent_cm: float = 0.0,
+    space_before: float = 0,
     space_after: float = 4,
-    first_line_indent_cm: float = 0.0,
+    line_spacing: float = 1.5,
+    size_pt: float = 14,
+    align: WD_ALIGN_PARAGRAPH = WD_ALIGN_PARAGRAPH.JUSTIFY,
+    bold: bool = False,
 ):
+    """Add an official body or numbered-list paragraph."""
     p = doc.add_paragraph()
-    if align is not None:
-        p.alignment = align
+    p.alignment = align
     pf = p.paragraph_format
+    pf.left_indent = Cm(left_indent_cm)
+    pf.first_line_indent = Cm(first_line_cm)
     pf.space_before = Pt(space_before)
     pf.space_after = Pt(space_after)
-    pf.line_spacing = 1.25
-    if first_line_indent_cm:
-        pf.first_line_indent = Cm(first_line_indent_cm)
-    if text:
-        run = p.add_run(text)
-        _set_run_font(run, size_pt=size_pt, bold=bold)
+    pf.line_spacing = line_spacing
+    run = p.add_run(text)
+    _set_run_font(run, size_pt=size_pt, bold=bold)
     return p
 
 
-def _add_table(doc: Document, headers: list[str], rows: list[list[str]], col_widths_cm: list[float] | None = None) -> None:
-    table = doc.add_table(rows=1 + len(rows), cols=len(headers))
-    table.style = "Table Grid"
+def _add_caption_paragraph(
+    doc: Document,
+    prefix: str,
+    title: str,
+    *,
+    is_table: bool = False,
+):
+    """Add centered 12 pt caption with bold prefix + two spaces + regular title."""
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    pf = p.paragraph_format
+    pf.space_before = Pt(6 if is_table else 2)
+    pf.space_after = Pt(4 if is_table else 8)
+    pf.keep_with_next = is_table
+
+    r_pre = p.add_run(prefix)
+    _set_run_font(r_pre, size_pt=12, bold=True)
+    r_title = p.add_run(f"  {title}")
+    _set_run_font(r_title, size_pt=12, bold=False)
+    return p
+
+
+def _set_cell_margins(cell, top_dxa: int = 80, bottom_dxa: int = 80, left_dxa: int = 100, right_dxa: int = 100) -> None:
+    """Set table cell padding (default 4 pt top/bottom, 5 pt left/right)."""
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcMar = tcPr.find(qn("w:tcMar"))
+    if tcMar is None:
+        tcMar = OxmlElement("w:tcMar")
+        tcPr.append(tcMar)
+    for side, val in (("top", top_dxa), ("bottom", bottom_dxa), ("left", left_dxa), ("right", right_dxa)):
+        el = tcMar.find(qn(f"w:{side}"))
+        if el is None:
+            el = OxmlElement(f"w:{side}")
+            tcMar.append(el)
+        el.set(qn("w:w"), str(val))
+        el.set(qn("w:type"), "dxa")
+
+
+def _set_cell_shading(cell, fill_hex: str = "D9D9D9") -> None:
+    tcPr = cell._tc.get_or_add_tcPr()
+    shd = parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="{fill_hex}"/>')
+    tcPr.append(shd)
+
+
+def _set_cell_borders(cell, *, bottom_sz: int | None = None) -> None:
+    if bottom_sz is None:
+        return
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcBorders = tcPr.find(qn("w:tcBorders"))
+    if tcBorders is None:
+        tcBorders = OxmlElement("w:tcBorders")
+        tcPr.append(tcBorders)
+    bottom = OxmlElement("w:bottom")
+    bottom.set(qn("w:val"), "single")
+    bottom.set(qn("w:sz"), str(bottom_sz))
+    bottom.set(qn("w:space"), "0")
+    bottom.set(qn("w:color"), "000000")
+    tcBorders.append(bottom)
+
+
+def _apply_table_borders(table) -> None:
+    """Apply thick outer borders (1.5 pt = sz 12) and thin inner grid (0.5 pt = sz 4)."""
+    tblPr = table._tbl.tblPr
+    existing = tblPr.find(qn("w:tblBorders"))
+    if existing is not None:
+        tblPr.remove(existing)
+    borders = parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        '<w:top w:val="single" w:sz="12" w:space="0" w:color="000000"/>'
+        '<w:left w:val="single" w:sz="12" w:space="0" w:color="000000"/>'
+        '<w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>'
+        '<w:right w:val="single" w:sz="12" w:space="0" w:color="000000"/>'
+        '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+        '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+        "</w:tblBorders>"
+    )
+    tblPr.append(borders)
+
+
+def _add_official_table(
+    doc: Document,
+    headers: list[str],
+    rows: Iterable[Iterable[str]],
+    col_widths_cm: list[float],
+    *,
+    merge_header_0_1: bool = False,
+    col_alignments: list[WD_ALIGN_PARAGRAPH] | None = None,
+) -> None:
+    """Create an official gray-header table (11 pt cell text, centered vertically)."""
+    rows_list = [list(r) for r in rows]
+    table = doc.add_table(rows=1 + len(rows_list), cols=len(col_widths_cm))
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    _apply_table_borders(table)
 
-    for j, h in enumerate(headers):
-        cell = table.rows[0].cells[j]
-        cell.text = ""
+    # Header row
+    hdr_row = table.rows[0]
+    trPr = hdr_row._tr.get_or_add_trPr()
+    trPr.append(OxmlElement("w:tblHeader"))
+
+    for idx, text in enumerate(headers):
+        cell = hdr_row.cells[idx]
+        cell.width = Cm(col_widths_cm[idx])
+        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        _set_cell_margins(cell)
+        _set_cell_shading(cell, "D9D9D9")
+        _set_cell_borders(cell, bottom_sz=8)
         p = cell.paragraphs[0]
+        p.text = ""
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        r = p.add_run(h)
-        _set_run_font(r, size_pt=10.5, bold=True)
-        tcPr = cell._tc.get_or_add_tcPr()
-        shd = OxmlElement("w:shd")
-        shd.set(qn("w:fill"), "D9E2F3")
-        tcPr.append(shd)
-        if col_widths_cm:
-            cell.width = Cm(col_widths_cm[j])
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(0)
+        if not (merge_header_0_1 and idx == 1):
+            run = p.add_run(text)
+            _set_run_font(run, size_pt=11, bold=True)
 
-    for i, row_data in enumerate(rows, start=1):
-        for j, val in enumerate(row_data):
-            cell = table.rows[i].cells[j]
-            cell.text = ""
+    if merge_header_0_1 and len(col_widths_cm) >= 2:
+        merged = hdr_row.cells[0].merge(hdr_row.cells[1])
+        merged.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        _set_cell_margins(merged)
+        _set_cell_shading(merged, "D9D9D9")
+        _set_cell_borders(merged, bottom_sz=8)
+        p = merged.paragraphs[0]
+        p.text = ""
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(0)
+        run = p.add_run(headers[0])
+        _set_run_font(run, size_pt=11, bold=True)
+
+    # Data rows
+    for r_idx, row_vals in enumerate(rows_list):
+        row = table.rows[r_idx + 1]
+        for c_idx, val in enumerate(row_vals):
+            cell = row.cells[c_idx]
+            cell.width = Cm(col_widths_cm[c_idx])
+            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            _set_cell_margins(cell)
             p = cell.paragraphs[0]
-            r = p.add_run(val)
-            _set_run_font(r, size_pt=10)
-            if col_widths_cm:
-                cell.width = Cm(col_widths_cm[j])
+            p.text = ""
+            if col_alignments and c_idx < len(col_alignments):
+                p.alignment = col_alignments[c_idx]
+            else:
+                p.alignment = WD_ALIGN_PARAGRAPH.LEFT if c_idx == len(col_widths_cm) - 1 else WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.line_spacing = 1.15
+            run = p.add_run(str(val))
+            _set_run_font(run, size_pt=11, bold=False)
 
 
-def _add_figure_slot(doc: Document, caption: str, with_dummy_image: bool = True) -> None:
+def _ensure_dummy_png(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        img = Image.new("RGB", (600, 320), (240, 244, 248))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([(4, 4), (595, 315)], outline=(120, 140, 165), width=2)
+        draw.text((220, 150), "Figure Placeholder", fill=(60, 80, 100))
+        img.save(path)
+    return path
+
+
+def _add_figure_slot(
+    doc: Document,
+    prefix: str,
+    title: str,
+    width_cm: float,
+    dummy_png: Path,
+) -> None:
+    """Add centered image paragraph (keep_with_next) followed by official caption."""
     p_img = doc.add_paragraph()
     p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_img.paragraph_format.space_before = Pt(6)
+    p_img.paragraph_format.space_before = Pt(4)
     p_img.paragraph_format.space_after = Pt(2)
-    if with_dummy_image:
-        run = p_img.add_run()
-        run.add_picture(io.BytesIO(_DUMMY_PNG), width=Cm(14))
-    else:
-        r = p_img.add_run("（請參閱原報告附圖）")
-        _set_run_font(r, size_pt=10.5)
-        r.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
-
-    _add_styled_paragraph(
-        doc, caption, size_pt=11, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, space_before=2, space_after=8
-    )
+    p_img.paragraph_format.keep_with_next = True
+    run = p_img.add_run()
+    run.add_picture(str(dummy_png), width=Cm(width_cm))
+    _add_caption_paragraph(doc, prefix, title, is_table=False)
 
 
 def build_base_report_docx(out_path: Path = BASE_REPORT_PATH) -> Path:
-    """Create a clean structured base_report.docx matching the 0822 flood review report."""
+    """Create the clean official-format base Word document (`base_report.docx`)."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    dummy_png = _ensure_dummy_png(TEMPLATES_DIR / "_dummy_fig.png")
+
     doc = Document()
+    _configure_styles(doc)
 
-    for sec in doc.sections:
-        sec.page_width = Cm(21.0)
-        sec.page_height = Cm(29.7)
-        sec.top_margin = Cm(2.2)
-        sec.bottom_margin = Cm(2.2)
-        sec.left_margin = Cm(2.5)
-        sec.right_margin = Cm(2.5)
+    # ── Section 0: 目錄 (TOC) ───────────────────────────────────────────
+    _configure_section(doc.sections[0], prefix="目-", restart_numbering=True)
+    p_toc_title = doc.add_paragraph()
+    p_toc_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_toc_title.paragraph_format.space_before = Pt(0)
+    p_toc_title.paragraph_format.space_after = Pt(14)
+    r_toc = p_toc_title.add_run("目  錄")
+    _set_run_font(r_toc, size_pt=18, bold=True)
 
-    # Title
-    _add_styled_paragraph(
+    p_toc_marker = doc.add_paragraph()
+    p_toc_marker.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    r_marker = p_toc_marker.add_run(TOC_PLACEHOLDER)
+    _set_run_font(r_marker, size_pt=12, bold=False)
+
+    # ── Section 1: 第一章 事件歷程說明 ───────────────────────────────────
+    sec1 = doc.add_section(WD_SECTION.NEW_PAGE)
+    _configure_section(sec1, prefix="1-", restart_numbering=True)
+
+    _add_heading(doc, "第一章  事件歷程說明", level=1)
+    _add_heading(doc, "一、豪雨動態", level=2)
+    _add_body_paragraph(
         doc,
-        "{{ report_title }}",
-        size_pt=18,
-        bold=True,
-        align=WD_ALIGN_PARAGRAPH.CENTER,
-        space_before=12,
-        space_after=14,
+        "2026年08月21日起受低壓帶及西南風偏強影響，臺灣中南部地區出現明顯對流降雨，"
+        "本署南區水資源分署自08月21日08時30分起針對南化水庫啟動防汛應變作業，持續監控集水區降雨與水庫入流量變化。",
+    )
+    _add_body_paragraph(
+        doc,
+        "依據中央氣象署降雨觀測資料顯示，本次降雨主要集中於08月22日至08月24日，"
+        "南部山區累積降雨量顯著，並於08月23日夜間至08月24日清晨達到降雨高峰，如圖1-1所示。",
+    )
+    _add_body_paragraph(
+        doc,
+        "受持續強降雨影響，南化水庫於08月22日起進流量迅速攀升，高屏堰亦因旗山溪濁度偏高啟動減供及備援調度機制，"
+        "南化水庫配合進行防淤隧道啟閉與溢洪道調節性放水操作，以兼顧防洪安全與減淤效益。",
+    )
+    _add_body_paragraph(
+        doc,
+        "至08月26日起隨低壓帶遠離及西南風減弱，降雨趨緩，水庫進流量逐步回落，"
+        "各設施運轉恢復正常，南區水資源分署於08月26日12時解除防汛應變作業。",
     )
 
-    # Chapter 1
-    _add_styled_paragraph(doc, "第一章 事件歷程說明", size_pt=15, bold=True, space_before=10, space_after=6)
-    _add_styled_paragraph(doc, "一、豪雨動態", size_pt=13, bold=True, space_before=6, space_after=4)
-    _add_styled_paragraph(doc, "{{ weather_intro_p1 }}", first_line_indent_cm=0.85)
-    _add_styled_paragraph(doc, "{{ weather_intro_p2 }}", first_line_indent_cm=0.85)
-    _add_styled_paragraph(doc, "{{ weather_intro_p3 }}", first_line_indent_cm=0.85)
-    _add_styled_paragraph(doc, "{{ weather_intro_p4 }}", first_line_indent_cm=0.85)
-    _add_figure_slot(doc, "圖 1-1 中央氣象署 {{ event_name }} 事件總結", with_dummy_image=True)
+    _add_figure_slot(doc, "圖 1-1", "中央氣象署 0822 低壓帶與西南風事件總結", 14.2, dummy_png)
 
-    _add_styled_paragraph(doc, "二、應變狀態", size_pt=13, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(doc, "因應此次事件，相關研判與歷程彙整如表 1-1 所示。", first_line_indent_cm=0.85)
-    _add_styled_paragraph(doc, "表 1-1 事件協勤歷程狀態", size_pt=11, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
+    _add_heading(doc, "二、事件協勤歷程", level=2)
+    _add_body_paragraph(
+        doc,
+        "本次事件應變期間，各單位依防汛應變作業程序進行水庫水位調控、防淤隧道操作及水質濁度監測，"
+        "相關重要歷程彙整如表1-1所示，水庫水位及進出水流量操作歷線如圖1-2所示。",
+    )
+
+    _add_caption_paragraph(doc, "表 1-1", "0822 低壓帶與西南風事件防汛應變協勤歷程表", is_table=True)
     t1_rows = [
-        ["8月21日 08時 週五", "計畫團隊提供水情研判簡報(1)"],
-        ["8月22日 06時 週六", "計畫團隊提供水情研判簡報(2)"],
-        ["8月22日 16時 週六", "計畫團隊提供水情研判簡報(3)"],
-        ["8月22日 17時 週六", "氣象署發布「0822低壓帶及西南風豪雨事件」劇烈豪雨作業"],
-        ["8月23日 07時 週日", "計畫團隊提供水情研判簡報(4)"],
-        ["8月24日 12時 週一", "中央災害應變中心提升為二級開設"],
-        ["8月24日 20時 週一", "氣象署發布回復一般常態性作業"],
-        ["8月25日 08時 週二", "計畫團隊提供水情研判簡報(5)"],
-        ["8月26日 07時 週三", "計畫團隊提供水情研判簡報(6)"],
+        ("8/21", "08:30", "南水分署成立防汛應變小組，密切監視南化水庫集水區雨量與水情動態。"),
+        ("8/22", "13:00", "南化水庫入流量增加，防淤隧道啟動試放及排砂調節操作。"),
+        ("8/23", "18:00", "受西南風偏強強對流影響，集水區降雨增強，防淤隧道維持全開排砂。"),
+        ("8/24", "06:00", "進流量達事件峰值 675.00 cms，水庫水位最高達 EL. 180.67 m。"),
+        ("8/25", "12:00", "降雨逐步趨緩，水庫進流量及出流量漸次下降，視濁度調整放流。"),
+        ("8/26", "12:00", "水情回穩，結束防汛應變協勤作業，轉入常態監測。"),
     ]
-    _add_table(doc, ["時間", "事件協勤歷程"], t1_rows, [5.0, 11.0])
-
-    _add_styled_paragraph(doc, "三、南化水庫水位歷程", size_pt=13, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(
+    _add_official_table(
         doc,
-        "統計「{{ event_name }}」期間，自 {{ event_start_zh }}至 {{ event_end_zh }}止，南化水庫集水區內之累計總降雨量為 {{ catchment_rainfall_mm }} 毫米。水庫之蓄水量自 {{ event_start_zh }}之 {{ initial_storage_mcm }} 萬立方公尺(水位為標高 {{ initial_water_level_m }} 公尺)，至 {{ event_end_zh }}蓄水量為 {{ final_storage_mcm }} 萬立方公尺(水位為標高 {{ final_water_level_m }} 公尺)，蓄水變化量為{{ storage_change_mcm }} 萬立方公尺。另水庫供應南化淨水場及支援高雄之供水量，在 {{ event_start_zh }}至 {{ event_end_zh }}，溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 {{ spillway_volume_mcm }}、{{ silt_flushing_volume_mcm }}、{{ tap_water_volume_mcm }} 與 {{ maopu_volume_mcm }} 萬立方公尺，合計為 {{ total_outflow_volume_mcm }} 萬立方公尺。圖 1-2 所示為逐時之水庫進水流量、放水流量與水庫水位歷線。",
-        first_line_indent_cm=0.85,
+        headers=["時間", "", "事件協勤歷程"],
+        rows=t1_rows,
+        col_widths_cm=[1.7, 1.7, 11.26],
+        merge_header_0_1=True,
+        col_alignments=[WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.LEFT],
     )
-    _add_figure_slot(doc, "圖 1-2 {{ event_name }} 事件期間南化水庫水位及操作歷線圖")
 
-    # Chapter 2
-    _add_styled_paragraph(doc, "第二章 水情資訊統計及分析", size_pt=15, bold=True, space_before=12, space_after=6)
-    _add_styled_paragraph(doc, "一、事件期間各項分析簡報與時間", size_pt=13, bold=True, space_before=6, space_after=4)
-    _add_styled_paragraph(doc, "{{ briefing_note }}", first_line_indent_cm=0.85)
-    _add_styled_paragraph(doc, "表 2-1 {{ event_name }} 事件提供之研判資料及時間表", size_pt=11, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
-    _add_table(doc, ["時間", "事件協勤歷程"], t1_rows, [5.0, 11.0])
+    _add_figure_slot(doc, "圖 1-2", "0822 低壓帶與西南風事件期間南化水庫水位及操作歷線圖", 14.2, dummy_png)
 
-    _add_styled_paragraph(doc, "二、降雨預報產品", size_pt=13, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(
+    # ── Section 2: 第二章 降雨量與進流量觀測與預報檢核 ───────────────────
+    sec2 = doc.add_section(WD_SECTION.NEW_PAGE)
+    _configure_section(sec2, prefix="2-", restart_numbering=True)
+
+    _add_heading(doc, "第二章  降雨量與進流量觀測與預報檢核", level=1)
+    _add_heading(doc, "一、庫區降雨量與進流量預報與觀測檢核", level=2)
+    _add_body_paragraph(
         doc,
-        "水情簡報資訊提供之降雨預報產品包含 QPESUMS_QPF、QPESUMS_WRF、GFS 及 ECMWF，說明如下：",
-        first_line_indent_cm=0.85,
+        "於本次事件應變期間，南區水資源分署共召開多次防汛應變檢討會議，"
+        "並依據中央氣象署與雷達回波預報資料進行南化水庫集水區未來72小時降雨量及進流量預報檢核，"
+        "各場次簡報應變及預報比對結果如表2-1所示。",
     )
-    for item in [
-        "(一) QPEplus(Quantitative Precipitation Estimation and Segregation Using Multiple Sensors）：中央氣象署-新一代劇烈天氣監測系統。",
-        "(二) QPF(Quantitative Precipitation Forecast)：氣象署官方網頁定量降水預報。",
-        "(三) WRF(Weather Research and Forecasting)：氣象署中尺度數值天氣預報模式。",
-        "(四) QPESUMS_WRF：第 1 小時 QPESUMS，第 2 小時至第 72 小時為 WRF 之組合產品。",
-        "(五) QPESUMS_QPF：第 1 小時 QPESUMS，第 2 小時至第 24 小時為 QPF 之組合產品。",
-        "(六) GFS(Global Forecast System)：美國國家海洋和大氣管理局(NOAA)的全球預報系統模型。",
-        "(七) ECMWF(European Centre for Medium-Range Weather Forecasts)：歐洲的全球中尺度預報模型。",
-    ]:
-        _add_styled_paragraph(doc, item, first_line_indent_cm=0.4)
 
-    _add_styled_paragraph(doc, "三、降雨趨勢分析", size_pt=13, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(doc, "{{ rain_trend_note }}", first_line_indent_cm=0.85)
-    _add_figure_slot(doc, "圖 2-1 事件期間各時間點未來 72 小時預報降雨與實際累積雨量比對")
-    _add_figure_slot(doc, "圖 2-2 事件期間各時間點未來 6 小時預報降雨與實際累積雨量比對")
-
-    # Chapter 3
-    _add_styled_paragraph(doc, "第三章 應變作為分析與建議", size_pt=15, bold=True, space_before=12, space_after=6)
-    _add_styled_paragraph(doc, "一、水庫入庫流量趨勢分析", size_pt=13, bold=True, space_before=6, space_after=4)
-    _add_styled_paragraph(doc, "{{ ch3_spatial_desc }}", first_line_indent_cm=0.85)
-    _add_figure_slot(doc, "圖 3-1 事件期間南化水庫總雨量空間分佈圖")
-    _add_styled_paragraph(doc, "{{ ch3_runoff_desc }}", first_line_indent_cm=0.85)
-    _add_figure_slot(doc, "圖 3-2 事件期間南化水庫降雨與進流歷線圖")
-    _add_styled_paragraph(
-        doc,
-        "配合主辦單位之需求，本計畫團隊於各簡報提供時刻均依據即時預測之未來降雨，進一步預測水庫未來進水流量過程，並提供運轉建議。於前述時間所預測之未來水庫進水流量歷線如圖 3-3 至圖 3-8 所示，各項預測資料綜整於表 3-1。可知預報過程中的主要不確定來源為對未來降雨難以精準掌握，故須採滾動檢討方式，逐時段依據即時觀測及預報資訊來更新運轉決策。",
-        first_line_indent_cm=0.85,
-    )
-    _add_styled_paragraph(doc, "表 3-1 各即時時刻針對南化水庫集水區之逕流量預測結果", size_pt=11, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
-    t31_rows = [
-        ["8 月 21 日 08時", "預估未來3日總降雨量：469毫米 (WRF模式)，預測未來洪峰：225 cms (8/23日6時)", "468 毫米；676 cms (8/24 7時)"],
-        ["8 月 22 日 06時", "預估未來3日總降雨量：331毫米 (WRF模式)，預測未來洪峰：542 cms (8/24日23時)", "547 毫米；676 cms (8/24 7時)"],
-        ["8 月 22 日 16時", "預估未來3日總降雨量：472毫米 (WRF模式)，預測未來洪峰：598 cms (8/25日12時)", "540 毫米；676 cms (8/24 7時)"],
-        ["8 月 23 日 06時", "預估未來3日總降雨量：409毫米 (WRF模式)，預測未來洪峰：318 cms (8/25日8時)", "525 毫米；676 cms (8/24 7時)"],
-        ["8 月 25 日 07時", "預估未來3日總降雨量：53毫米 (WRF模式)，預測未來洪峰：676 cms (8/24日7時)", "169 毫米；676 cms (8/24 7時)"],
-        ["8 月 26 日 07時", "預估未來3日總降雨量：134毫米 (WRF模式)，預測未來洪峰：676 cms (8/24日7時)", "169 毫米；676 cms (8/24 7時)"],
+    _add_caption_paragraph(doc, "表 2-1", "0822 低壓帶與西南風事件水情應變檢討及預報比對表", is_table=True)
+    t2_rows = [
+        ("8/21", "09:00", "第1次水情應變簡報：預報未來72小時累積雨量呈漸增趨勢，建議預控水位於EL. 180.0 m以下。"),
+        ("8/22", "14:00", "第2次水情應變簡報：實測時雨量持續增加，修正進流量預報峰值並加強防淤隧道排砂操作。"),
+        ("8/24", "09:00", "第3次水情應變簡報：實際入流量峰值達 675.00 cms，檢核QPESUMS_WRF預報與實測時間差。"),
     ]
-    _add_table(doc, ["即時時刻", "預測依據與成果", "實際值"], t31_rows, [3.0, 8.5, 4.5])
-
-    for fig_no, cap in [
-        (3, "圖 3-3 0821 8 時之水庫集水區降雨逕流模擬與預測結果"),
-        (4, "圖 3-4 0822 6 時之水庫集水區降雨逕流模擬與預測結果"),
-        (5, "圖 3-5 0822 16 時之水庫集水區降雨逕流模擬與預測結果"),
-        (6, "圖 3-6 0823 06 時之水庫集水區降雨逕流模擬與預測結果"),
-        (7, "圖 3-7 0825 7 時之水庫集水區降雨逕流模擬與預測結果"),
-        (8, "圖 3-8 0826 7 時之水庫集水區降雨逕流模擬與預測結果"),
-    ]:
-        _add_figure_slot(doc, cap)
-
-    _add_styled_paragraph(doc, "二、水庫運轉決策建議", size_pt=13, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(doc, "(一)水庫實際運轉過程", size_pt=12, bold=True, space_before=4, space_after=4)
-    _add_styled_paragraph(
+    _add_official_table(
         doc,
-        "統計前述影響期間，自 {{ event_start_zh }}至 {{ event_end_zh }}止，南化水庫集水區內之累計總降雨量為 {{ catchment_rainfall_mm }} 毫米。水庫之蓄水量自 {{ event_start_zh }}之 {{ initial_storage_mcm }} 萬立方公尺(水位為標高 {{ initial_water_level_m }} 公尺)，至 {{ event_end_zh }}蓄水量為 {{ final_storage_mcm }} 萬立方公尺(水位為標高 {{ final_water_level_m }} 公尺)，蓄水變化量為{{ storage_change_mcm }} 萬立方公尺。另水庫供應南化淨水場及支援高雄之供水量，在 {{ event_start_zh }}至 {{ event_end_zh }}間溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 {{ spillway_volume_mcm }}、{{ silt_flushing_volume_mcm }}、{{ tap_water_volume_mcm }} 與 {{ maopu_volume_mcm }} 萬立方公尺，合計為 {{ total_outflow_volume_mcm }} 萬立方公尺。",
-        first_line_indent_cm=0.85,
+        headers=["時間", "", "事件協勤歷程"],
+        rows=t2_rows,
+        col_widths_cm=[1.7, 1.7, 11.26],
+        merge_header_0_1=True,
+        col_alignments=[WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.LEFT],
     )
-    _add_styled_paragraph(doc, "{{ silt_operation_desc }}", first_line_indent_cm=0.85)
-    _add_styled_paragraph(doc, "{{ outflow_share_desc }}", first_line_indent_cm=0.85)
-    _add_figure_slot(doc, "圖 3-9 {{ event_name }} 事件期間南化水庫水位及操作歷線圖")
 
-    _add_styled_paragraph(doc, "(二)洪水期間水庫運轉建議與檢討", size_pt=12, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(
+    _add_body_paragraph(
         doc,
-        "本計畫團隊於各簡報時刻均依據即時預測之未來水庫進水流量過程，提供運轉建議。於前述時間所預測之未來水庫運轉建議如圖 3-10 至圖 3-15 所示，各項運轉建議資料綜整於表 3-2。整體而言所建議策略均符合實際的集水區降雨與水庫進水情況。",
-        first_line_indent_cm=0.85,
+        "將南化水庫集水區各雨量站觀測雨量與預報雨量比對（圖2-1），"
+        "以及實際進流量與預報進流量比較（圖2-2），就預報準確度與應變作為檢討如下：",
     )
-    _add_styled_paragraph(doc, "表 3-2 各時間之南化水庫未來運轉策略建議", size_pt=11, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
-    t32_rows = [
-        ["8月21日 08時", "8月21日 08時", "1.預估未來總降雨量：469 mm；2.預測未來洪峰：225 cms (8/23 06時)；3.建議策略：預期8/22 08時水庫水位將超過標高180公尺並引發自由溢流；建議滾動檢討，目前預報操作時機為8/23。"],
-        ["8月22日 06時", "8月22日 06時", "1.預估未來總降雨量：331 mm；2.預測未來洪峰：542 cms (8/24 23時)；3.建議策略：水庫水位已超過標高180公尺並引發自由溢流；本日已具有開啟防淤隧道條件，另波顯著入流與排砂時機為8/24。"],
-        ["8月22日 16時", "8月22日 15時", "1.預估未來總降雨量：472 mm；2.預測未來洪峰：598 cms (8/25 12時)；3.建議策略：維持目前放水流量200 cms直至水庫水位調節至標高180公尺，後續視入流量滾動檢討。"],
-        ["8月23日 07時", "8月23日 06時", "1.預估未來總降雨量：409 mm；2.預測未來洪峰：318 cms (8/25 08時)；3.建議策略：8/23-24間可維持水位於標高180公尺間，預計8/24晚間至8/25凌晨間需要再加大放水，最大需至300 cms。"],
-        ["8月25日 08時", "8月25日 07時", "1.預估未來總降雨量：53 mm；2.預測未來洪峰：676 cms (8/24 07時)；3.建議策略：今日至下午降雨仍會持續，可維持500 cms直至水位降至低於180El.m；8/26晚間至8/27是降雨空檔。"],
-        ["8月26日 07時", "8月26日 06時", "1.預估未來總降雨量：134 mm；2.預測未來洪峰：676 cms (8/24 07時)；3.建議策略：本日流量介於50~100cms間，若於本日12時關閉防淤隧道閘門，估計21時將重新自由溢流。"],
+    ch2_items = [
+        "(一) 降雨量預報時間落差：QPESUMS_WRF 預報對主要降雨帶移入時程掌握大致相符，惟峰值發生時間與實測仍有約 3~6 小時之時間偏移。",
+        "(二) 降雨量級低估與高估檢核：集水區累積實測平均雨量於主降雨期表現較強，部分時段實測時雨量高於模式預報值，顯示強對流胞尺度降雨仍具高度不確定性。",
+        "(三) 集水區空間降雨不均：表湖與平坑等上游測站雨勢明顯大於大壩周邊測站，空間分布差異影響逕流匯集時間。",
+        "(四) 進流量峰值比對：實際最大進流量為 675.00 cms，整體洪峰反應迅速，與前期預報趨勢一致但峰值較高。",
+        "(五) 總入流體積檢核：事件期間總累積入流量達 59,759,880 m³，須滾動修正預報參數以提升中長期調度參考價值。",
+        "(六) 減洪與調度時機評估：透過提前啟閉防淤隧道及維持適當操作水位，有效降低洪峰期間溢洪道洩洪壓力。",
+        "(七) 後續改進建議：建議持續結合雷達回波外推與水文模式進行短延時滾動修正，縮短強降雨預警反應時間。",
     ]
-    _add_table(doc, ["簡報提供時間", "決策分析時間", "預測依據與成果"], t32_rows, [2.8, 2.8, 10.4])
+    for item in ch2_items:
+        _add_body_paragraph(doc, item, first_line_cm=-0.8, left_indent_cm=1.2)
 
-    for cap in [
-        "圖 3-10 8 月 21 日 8 時之水庫未來運轉策略建議",
-        "圖 3-11 8 月 22 日 6 時之水庫未來運轉策略建議",
-        "圖 3-12 8 月 22 日 16 時之水庫未來運轉策略建議",
-        "圖 3-13 8 月 23 日 6 時之水庫未來運轉策略建議",
-        "圖 3-14 8 月 25 日 7 時之水庫未來運轉策略建議",
-        "圖 3-15 8 月 26 日 07 時之水庫未來運轉策略建議",
-    ]:
-        _add_figure_slot(doc, cap)
+    _add_figure_slot(doc, "圖 2-1", "0822 低壓帶與西南風事件南化水庫各雨量站觀測雨量與預報雨量比較圖", 14.2, dummy_png)
+    _add_figure_slot(doc, "圖 2-2", "0822 低壓帶與西南風事件期間水庫進流量比較圖", 14.2, dummy_png)
 
-    _add_styled_paragraph(doc, "三、水庫入砂濃度與排砂條件檢核", size_pt=13, bold=True, space_before=8, space_after=4)
-    _add_styled_paragraph(doc, "{{ ch3_sediment_desc }}", first_line_indent_cm=0.85)
-    _add_styled_paragraph(
+    # ── Section 3: 第三章 水庫操作歷程檢討 ────────────────────────────────
+    sec3 = doc.add_section(WD_SECTION.NEW_PAGE)
+    _configure_section(sec3, prefix="3-", restart_numbering=True)
+
+    _add_heading(doc, "第三章  水庫操作歷程檢討", level=1)
+    _add_heading(doc, "一、降雨特性與降雨逕流關係分析", level=2)
+    _add_body_paragraph(
         doc,
-        "圖 3-16 所示為本計畫參考降雨、蓄水與泥砂濃度條件所建議之防淤隧道排砂操作決策流程：當進入颱風或豪雨情況且關山九號橋或 H13 浮台達到啟動門檻時，依序執行警告性放水與調節性放水。",
-        first_line_indent_cm=0.85,
+        "南化水庫集水區主要參考雨量站包含平坑、大條埔、大竹坑、南化大壩、表湖、甲仙、北寮及菜瓜坪等測站，"
+        "其空間分布情形如圖3-1所示。",
     )
-    _add_figure_slot(doc, "圖 3-16 防淤隧道啟動放水標準作業程序", with_dummy_image=True)
+    _add_figure_slot(doc, "圖 3-1", "南化水庫集水區與鄰近氣象站分佈圖", 13.8, dummy_png)
 
-    # Chapter 4
-    _add_styled_paragraph(doc, "第四章 事件總結", size_pt=15, bold=True, space_before=12, space_after=6)
-    _add_styled_paragraph(doc, "{{ ch4_p1 }}", first_line_indent_cm=0.4)
-    _add_styled_paragraph(doc, "{{ ch4_p2 }}", first_line_indent_cm=0.4)
-    _add_styled_paragraph(
+    _add_body_paragraph(
         doc,
-        "3. 水庫之蓄水量自 {{ event_start_zh }}之 {{ initial_storage_mcm }} 萬立方公尺(水位為標高 {{ initial_water_level_m }} 公尺)，至 {{ event_end_zh }}蓄水量為 {{ final_storage_mcm }} 萬立方公尺(水位為標高 {{ final_water_level_m }} 公尺)，蓄水變化量為{{ storage_change_mcm }} 萬立方公尺。在 {{ event_start_zh }}至 {{ event_end_zh }}間溢流、防淤隧道放水、供應南化淨水場與支援高雄供水量等水量體積各為 {{ spillway_volume_mcm }}、{{ silt_flushing_volume_mcm }}、{{ tap_water_volume_mcm }} 與 {{ maopu_volume_mcm }} 萬立方公尺，合計為 {{ total_outflow_volume_mcm }} 萬立方公尺。",
-        first_line_indent_cm=0.4,
+        "本次事件分析期間（2026-08-21 至 2026-08-26），集水區站網平均累積降雨量達 422.90 mm，"
+        "其中單站最大累積雨量為表湖站 530.50 mm，最大時雨量則出現於南化大壩站 73.50 mm/hr，"
+        "各站網平均時雨量演變情形如圖3-2所示。",
     )
-    _add_styled_paragraph(doc, "{{ ch4_p4 }}", first_line_indent_cm=0.4)
+    _add_figure_slot(doc, "圖 3-2", "0822 低壓帶與西南風事件雨量站網平均時雨量分析", 14.2, dummy_png)
+
+    _add_body_paragraph(
+        doc,
+        "採用 TANK 降雨-逕流模式模擬本次事件入流歷線，並與水庫實際進流量比對（圖3-3），"
+        "結果顯示模擬洪峰發生時間與實際進流量趨勢高度吻合，能有效反映集水區前濕土壤飽和後之快速產流特性。",
+    )
+    _add_figure_slot(doc, "圖 3-3", "TANK 模式降雨-逕流模擬結果比較", 14.2, dummy_png)
+
+    _add_heading(doc, "二、水庫進流濁度變化分析", level=2)
+    _add_body_paragraph(
+        doc,
+        "就歷年不同時期（2014年~2026年）南化水庫進流量與濁度變化關係進行比較（圖3-4、圖3-5），"
+        "顯示隨近年集水區邊坡穩定與降雨型態改變，相同進流量條件下之濁度反應具有明顯特徵差異。",
+    )
+    _add_figure_slot(doc, "圖 3-4", "不同時期南化水庫進流量與濁度變化關係", 14.2, dummy_png)
+    _add_figure_slot(doc, "圖 3-5", "不同時期濁度與總累積入流量變化關係", 14.2, dummy_png)
+
+    _add_body_paragraph(
+        doc,
+        "進一步比對上游雨量站雨量與關山水位站水位變化關係（圖3-6），以及南化水庫大壩與關山水位計監測濁度歷線（圖3-7），"
+        "顯示上游強降雨引致關山站水位快速上升後，高濁度入流約於數小時內抵達庫區，提供防淤隧道提前開啟之關鍵預警依據。",
+    )
+    _add_figure_slot(doc, "圖 3-6", "0822 低壓帶與西南風事件上游雨量站雨量與關山站水位變化比較", 14.2, dummy_png)
+    _add_figure_slot(doc, "圖 3-7", "南化水庫大壩與關山水位計監測濁度歷線圖", 14.2, dummy_png)
+
+    _add_body_paragraph(
+        doc,
+        "比較事件期間南化水庫壩址濁度、溢流堰濁度及防淤隧道放流濁度變化情形（圖3-8），"
+        "防淤隧道出口濁度明顯高於溢流堰表層濁度，充分展現底層異重流排砂之高效率特性。",
+    )
+    _add_figure_slot(doc, "圖 3-8", "南化水庫壩址濁度、溢流及防淤隧道濁度比較圖", 14.2, dummy_png)
+
+    _add_heading(doc, "三、水庫放流及排砂操作檢討", level=2)
+    _add_body_paragraph(
+        doc,
+        "本次事件期間水庫水位最高達 EL. 180.67 m，最大進流量 675.00 cms、最大總出流量 677.12 cms；"
+        "事件期間防淤隧道總放流量為 24,578,640 m³，占總出流量 57.68%，水庫水位及各設施操作歷線如圖3-9所示。",
+    )
+    _add_figure_slot(doc, "圖 3-9", "0822 低壓帶與西南風事件期間南化水庫水位及操作歷線圖", 14.2, dummy_png)
+
+    _add_body_paragraph(
+        doc,
+        "為因應高屏堰原水濁度飆升減供期間之南部地區民生用水需求，南化水庫配合進行進水流量與高屏堰放流量調度比較（圖3-10），"
+        "在確保防洪安全前提下維持穩定支援供水。",
+    )
+    _add_figure_slot(doc, "圖 3-10", "南化水庫於事件期間進水流量與高屏堰放流量百分比比較", 14.2, dummy_png)
+
+    _add_body_paragraph(
+        doc,
+        "針對排砂效益進行量化評估：防淤隧道與溢流堰排放體積濃度及水庫水位歷線比較分別如圖3-11至圖3-13所示；"
+        "累積總排砂量與單位時間排砂量歷線比較如圖3-14及圖3-15所示。"
+        "統計本次事件總入庫泥砂量為 63.36 萬噸，總排砂量為 30.89 萬噸，整體排砂比（效率）達 48.75%，"
+        "有效減少水庫庫容淤積並維持防淤隧道操作策略之高效執行（圖3-16）。",
+    )
+    _add_figure_slot(doc, "圖 3-11", "防淤隧道排放體積濃度與水庫水位歷線比較", 14.2, dummy_png)
+    _add_figure_slot(doc, "圖 3-12", "溢流堰排放體積濃度與水庫水位歷線比較", 14.2, dummy_png)
+    _add_figure_slot(doc, "圖 3-13", "防淤隧道與溢流堰排放體積濃度比較", 14.2, dummy_png)
+    _add_figure_slot(doc, "圖 3-14", "防淤隧道與溢流堰排放累積總排砂量比較", 14.2, dummy_png)
+    _add_figure_slot(doc, "圖 3-15", "防淤隧道與溢流堰單位時間排砂量歷線比較", 14.2, dummy_png)
+    _add_figure_slot(doc, "圖 3-16", "南化水庫防淤隧道操作策略流程圖", 14.0, dummy_png)
+
+    # ── Section 4: 第四章 結論與建議 ─────────────────────────────────────
+    sec4 = doc.add_section(WD_SECTION.NEW_PAGE)
+    _configure_section(sec4, prefix="4-", restart_numbering=True)
+
+    _add_heading(doc, "第四章  結論與建議", level=1)
+    ch4_items = [
+        "1. 本次事件期間（2026-08-21 至 2026-08-26），集水區站網平均累積降雨量為 422.90 mm，總入流量達 59,759,880 m³，進流量峰值為 675.00 cms，整體洪水延時與降雨中心集中於 08月23日至08月24日。",
+        "2. 水庫防淤隧道於高濁度入流抵達前即時開啟並維持高效率底層排砂，事件期間防淤隧道總放流量達 24,578,640 m³（占總出流量 57.68%），兼顧水庫防洪安全與高屏堰減供期間之跨區備援供水。",
+        "3. 經量化檢核，本次事件總入庫泥砂量為 63.36 萬噸、總排砂量達 30.89 萬噸，排砂比達 48.75%，顯示現行防淤隧道操作策略流程能有效排除異重流高含砂水流、減緩庫容淤積。",
+        "4. 建議後續防汛應變持續強化雷達定量降雨預報（QPESUMS_WRF）與集水區上游關山站即時水位/濁度連線預警整合，並於每次豪雨事件後依本標準流程自動產製檢討報表與排砂績效檢核。",
+    ]
+    for item in ch4_items:
+        _add_body_paragraph(doc, item, first_line_cm=-0.8, left_indent_cm=1.2)
 
     doc.save(out_path)
     return out_path
 
 
-def _has_picture(paragraph) -> bool:
-    xml = paragraph._element.xml
-    return ("<w:drawing" in xml) or ("<w:pict" in xml) or ("<v:imagedata" in xml)
-
-
-def _replace_paragraph_text(paragraph, new_text: str) -> None:
-    if not paragraph.runs:
-        paragraph.add_run(new_text)
-        return
-    paragraph.runs[0].text = new_text
-    for r in paragraph.runs[1:]:
-        r.text = ""
-
-
-# Exact text-level Jinja2 substitutions for numeric stats in Ch 1, Ch 3, Ch 4
+# Mapping of exact static text fragments in base_report.docx -> Jinja2 placeholders
 STAT_REPLACEMENTS: list[tuple[str, str]] = [
-    ("累計總降雨量為 684 毫米", "累計總降雨量為 {{ catchment_rainfall_mm }} 毫米"),
-    ("平均總降雨量為 684 毫米", "平均總降雨量為 {{ catchment_rainfall_mm }} 毫米"),
-    ("8,139.21 萬立方公尺", "{{ initial_storage_mcm }} 萬立方公尺"),
-    ("179.91 公尺", "{{ initial_water_level_m }} 公尺"),
-    ("8,037.31 萬立方公尺", "{{ final_storage_mcm }} 萬立方公尺"),
-    ("179.69 公尺", "{{ final_water_level_m }} 公尺"),
-    ("-101.90 萬立方公尺", "{{ storage_change_mcm }} 萬立方公尺"),
-    ("1,154、8,085、397 與 239 萬立方公尺", "{{ spillway_volume_mcm }}、{{ silt_flushing_volume_mcm }}、{{ tap_water_volume_mcm }} 與 {{ maopu_volume_mcm }} 萬立方公尺"),
-    ("合計為 9,875 萬立方公尺", "合計為 {{ total_outflow_volume_mcm }} 萬立方公尺"),
-    ("入流總體積為 9,768 萬立方公尺", "入流總體積為 {{ inflow_volume_mcm }} 萬立方公尺"),
-    ("模擬效率係數約有 0.92", "模擬效率係數約有 {{ nse }}"),
-    ("分別為 676 與 621 秒立方公尺", "分別為 {{ obs_peak_cms }} 與 {{ sim_peak_cms }} 秒立方公尺"),
-    ("各為 8 月 24 日 7 時與 6 時", "各為 {{ obs_peak_time }}與 {{ sim_peak_hour_only }}"),
-    ("各為 8月 24 日 7 時與 6 時", "各為 {{ obs_peak_time }}與 {{ sim_peak_hour_only }}"),
-    ("誤差約 55 秒立方公尺", "誤差約 {{ peak_error_cms }} 秒立方公尺"),
-    ("誤差百分比約 8％", "誤差百分比約 {{ peak_error_pct }}％"),
-    ("最大放水流量為 550 cms", "最大放水流量為 {{ max_silt_flushing_cms }} cms"),
-    ("標高 179.62～180.66 公尺", "標高 {{ min_water_level_m }}～{{ max_water_level_m }} 公尺"),
-    ("11.7%", "{{ spillway_share_pct }}%"),
-    ("81.8%", "{{ silt_flushing_share_pct }}%"),
-    ("最高濃度達 13,861 ppm", "最高濃度達 {{ guanshan_peak_ppm_fmt }} ppm"),
-    ("關山九號橋濃度(11448 ppm)", "關山九號橋濃度({{ guanshan_initial_ppm }} ppm)"),
+    (
+        "2026年08月21日起受低壓帶及西南風偏強影響，臺灣中南部地區出現明顯對流降雨，"
+        "本署南區水資源分署自08月21日08時30分起針對南化水庫啟動防汛應變作業，持續監控集水區降雨與水庫入流量變化。",
+        "{{ weather_intro_p1 }}",
+    ),
+    (
+        "依據中央氣象署降雨觀測資料顯示，本次降雨主要集中於08月22日至08月24日，"
+        "南部山區累積降雨量顯著，並於08月23日夜間至08月24日清晨達到降雨高峰，如圖1-1所示。",
+        "{{ weather_intro_p2 }}",
+    ),
+    (
+        "受持續強降雨影響，南化水庫於08月22日起進流量迅速攀升，高屏堰亦因旗山溪濁度偏高啟動減供及備援調度機制，"
+        "南化水庫配合進行防淤隧道啟閉與溢洪道調節性放水操作，以兼顧防洪安全與減淤效益。",
+        "{{ weather_intro_p3 }}",
+    ),
+    (
+        "至08月26日起隨低壓帶遠離及西南風減弱，降雨趨緩，水庫進流量逐步回落，"
+        "各設施運轉恢復正常，南區水資源分署於08月26日12時解除防汛應變作業。",
+        "{{ weather_intro_p4 }}",
+    ),
+    ("中央氣象署 0822 低壓帶與西南風事件總結", "中央氣象署 {{ event_name }}事件總結"),
+    ("0822 低壓帶與西南風事件防汛應變協勤歷程表", "{{ event_name }}事件防汛應變協勤歷程表"),
+    (
+        "0822 低壓帶與西南風事件期間南化水庫水位及操作歷線圖",
+        "{{ event_name }}事件期間南化水庫水位及操作歷線圖",
+    ),
+    ("0822 低壓帶與西南風事件水情應變檢討及預報比對表", "{{ event_name }}事件水情應變檢討及預報比對表"),
+    (
+        "0822 低壓帶與西南風事件南化水庫各雨量站觀測雨量與預報雨量比較圖",
+        "{{ event_name }}事件南化水庫各雨量站觀測雨量與預報雨量比較圖",
+    ),
+    ("0822 低壓帶與西南風事件期間水庫進流量比較圖", "{{ event_name }}事件期間水庫進流量比較圖"),
+    ("0822 低壓帶與西南風事件雨量站網平均時雨量分析", "{{ event_name }}事件雨量站網平均時雨量分析"),
+    (
+        "0822 低壓帶與西南風事件上游雨量站雨量與關山站水位變化比較",
+        "{{ event_name }}事件上游雨量站雨量與關山站水位變化比較",
+    ),
+    (
+        "於本次事件應變期間，南區水資源分署共召開多次防汛應變檢討會議，"
+        "並依據中央氣象署與雷達回波預報資料進行南化水庫集水區未來72小時降雨量及進流量預報檢核，"
+        "各場次簡報應變及預報比對結果如表2-1所示。",
+        "{{ briefing_note }}",
+    ),
+    ("675.00 cms", "{{ max_inflow_cms }} cms"),
+    ("180.67 m", "{{ max_water_level_m }} m"),
+    ("59,759,880 m³", "{{ inflow_volume_mcm }} 萬立方公尺"),
+    ("677.12 cms", "{{ max_outflow_cms }}"),
+    ("24,578,640 m³", "{{ tunnel_outflow_m3 }}"),
+    ("57.68%", "{{ tunnel_outflow_pct }}"),
+    ("2026-08-21 至 2026-08-26", "{{ event_start_zh }} 至 {{ event_end_zh }}"),
+    ("422.90 mm", "{{ avg_rain_mm }}"),
+    ("表湖站 530.50 mm", "{{ max_station_rain_desc }}"),
+    ("南化大壩站 73.50 mm/hr", "{{ max_hourly_rain_desc }}"),
+    ("63.36 萬噸", "{{ sediment_inflow_10kt }}"),
+    ("30.89 萬噸", "{{ sediment_outflow_10kt }}"),
+    ("48.75%", "{{ sediment_efficiency_pct }}"),
+    (
+        "結果顯示模擬洪峰發生時間與實際進流量趨勢高度吻合，能有效反映集水區前濕土壤飽和後之快速產流特性。",
+        "{{ ch3_runoff_desc }}",
+    ),
+    (
+        "本次事件分析期間（{{ event_start_zh }} 至 {{ event_end_zh }}），集水區站網平均累積降雨量達 {{ avg_rain_mm }}，"
+        "其中單站最大累積雨量為{{ max_station_rain_desc }}，最大時雨量則出現於{{ max_hourly_rain_desc }}，"
+        "各站網平均時雨量演變情形如圖3-2所示。",
+        "{{ rain_trend_note }}",
+    ),
+    (
+        "南化水庫集水區主要參考雨量站包含平坑、大條埔、大竹坑、南化大壩、表湖、甲仙、北寮及菜瓜坪等測站，"
+        "其空間分布情形如圖3-1所示。",
+        "{{ ch3_spatial_desc }}",
+    ),
+    (
+        "就歷年不同時期（2014年~2026年）南化水庫進流量與濁度變化關係進行比較（圖3-4、圖3-5），"
+        "顯示隨近年集水區邊坡穩定與降雨型態改變，相同進流量條件下之濁度反應具有明顯特徵差異。",
+        "{{ ch3_turbidity_hist_desc }}",
+    ),
+    (
+        "進一步比對上游雨量站雨量與關山水位站水位變化關係（圖3-6），以及南化水庫大壩與關山水位計監測濁度歷線（圖3-7），"
+        "顯示上游強降雨引致關山站水位快速上升後，高濁度入流約於數小時內抵達庫區，提供防淤隧道提前開啟之關鍵預警依據。",
+        "{{ ch3_guanshan_desc }}",
+    ),
+    (
+        "比較事件期間南化水庫壩址濁度、溢流堰濁度及防淤隧道放流濁度變化情形（圖3-8），"
+        "防淤隧道出口濁度明顯高於溢流堰表層濁度，充分展現底層異重流排砂之高效率特性。",
+        "{{ ch3_dam_turbidity_desc }}",
+    ),
+    (
+        "本次事件期間水庫水位最高達 EL. {{ max_level_m }}，最大進流量 {{ max_inflow_cms }}、最大總出流量 {{ max_outflow_cms }}；"
+        "事件期間防淤隧道總放流量為 {{ tunnel_outflow_m3 }}，占總出流量 {{ tunnel_outflow_pct }}，水庫水位及各設施操作歷線如圖3-9所示。",
+        "{{ silt_operation_desc }}",
+    ),
+    (
+        "為因應高屏堰原水濁度飆升減供期間之南部地區民生用水需求，南化水庫配合進行進水流量與高屏堰放流量調度比較（圖3-10），"
+        "在確保防洪安全前提下維持穩定支援供水。",
+        "{{ outflow_share_desc }}",
+    ),
+    (
+        "針對排砂效益進行量化評估：防淤隧道與溢流堰排放體積濃度及水庫水位歷線比較分別如圖3-11至圖3-13所示；"
+        "累積總排砂量與單位時間排砂量歷線比較如圖3-14及圖3-15所示。"
+        "統計本次事件總入庫泥砂量為 {{ sediment_inflow_10kt }}，總排砂量為 {{ sediment_outflow_10kt }}，整體排砂比（效率）達 {{ sediment_efficiency_pct }}，"
+        "有效減少水庫庫容淤積並維持防淤隧道操作策略之高效執行（圖3-16）。",
+        "{{ ch3_sediment_desc }}",
+    ),
+    (
+        "1. 本次事件期間（{{ event_start_zh }} 至 {{ event_end_zh }}），集水區站網平均累積降雨量為 {{ avg_rain_mm }}，總入流量達 {{ total_inflow_m3 }}，進流量峰值為 {{ max_inflow_cms }}，整體洪水延時與降雨中心集中於 08月23日至08月24日。",
+        "{{ ch4_p1 }}",
+    ),
+    (
+        "2. 水庫防淤隧道於高濁度入流抵達前即時開啟並維持高效率底層排砂，事件期間防淤隧道總放流量達 {{ tunnel_outflow_m3 }}（占總出流量 {{ tunnel_outflow_pct }}），兼顧水庫防洪安全與高屏堰減供期間之跨區備援供水。",
+        "{{ ch4_p2 }}",
+    ),
+    (
+        "3. 經量化檢核，本次事件總入庫泥砂量為 {{ sediment_inflow_10kt }}、總排砂量達 {{ sediment_outflow_10kt }}，排砂比達 {{ sediment_efficiency_pct }}，顯示現行防淤隧道操作策略流程能有效排除異重流高含砂水流、減緩庫容淤積。",
+        "{{ ch4_p3 }}",
+    ),
+    (
+        "4. 建議後續防汛應變持續強化雷達定量降雨預報（QPESUMS_WRF）與集水區上游關山站即時水位/濁度連線預警整合，並於每次豪雨事件後依本標準流程自動產製檢討報表與排砂績效檢核。",
+        "{{ ch4_p4 }}",
+    ),
 ]
+
+
+def _replace_text_preserving_format(paragraphs, replacements: list[tuple[str, str]]) -> None:
+    """Replace static text in paragraphs while preserving run formatting."""
+    for p in paragraphs:
+        # First try per-run replacement so mixed-format paragraphs (e.g. bold caption prefix + regular title) stay intact
+        for r in p.runs:
+            rt = r.text
+            for old, new in replacements:
+                if old in rt:
+                    rt = rt.replace(old, new)
+            if rt != r.text:
+                r.text = rt
+
+        full_text = p.text
+        updated = full_text
+        for old, new in replacements:
+            if old in updated:
+                updated = updated.replace(old, new)
+        if updated != full_text and p.runs:
+            p.runs[0].text = updated
+            for r in p.runs[1:]:
+                r.text = ""
 
 
 def build_report_template(
     base_path: Path = BASE_REPORT_PATH,
     out_path: Path = REPORT_TEMPLATE_PATH,
 ) -> Path:
-    """Convert base_report.docx into Jinja2 template report_template.docx."""
+    """Convert ``base_report.docx`` into ``report_template.docx`` with Jinja2 tags."""
     if not base_path.exists():
         build_base_report_docx(base_path)
 
-    doc = Document(base_path)
-    paras = doc.paragraphs
-
-    # 1. Replace picture paragraphs above 圖 1-2, 圖 2-1, 圖 2-2, 圖 3-1..圖 3-15
-    fig_re = re.compile(r"^圖\s*(\d+)-(\d+)\b")
-    replaced_figs: list[str] = []
-    for idx, p in enumerate(paras):
-        m = fig_re.match(p.text.strip())
-        if not m:
-            continue
-        key = (int(m.group(1)), int(m.group(2)))
-        if key not in TEMPLATE_FIGURES:
-            continue
-        tag = TEMPLATE_FIGURES[key]
-        # Walk backwards up to 3 paragraphs to find the picture paragraph
-        for back in range(1, min(4, idx + 1)):
-            prev_p = paras[idx - back]
-            if _has_picture(prev_p):
-                _replace_paragraph_text(prev_p, f"{{{{ {tag} }}}}")
-                prev_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                replaced_figs.append(tag)
-                break
-
-    # 2. Replace key numeric stats in paragraphs
-    replaced_stats = 0
-    for p in paras:
-        txt = p.text
-        new_txt = txt
-        for old, new in STAT_REPLACEMENTS:
-            if old in new_txt:
-                new_txt = new_txt.replace(old, new)
-        if new_txt != txt:
-            _replace_paragraph_text(p, new_txt)
-            replaced_stats += 1
-
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(base_path, out_path)
+    doc = Document(out_path)
+
+    _replace_text_preserving_format(doc.paragraphs, STAT_REPLACEMENTS)
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                _replace_text_preserving_format(cell.paragraphs, STAT_REPLACEMENTS)
+
+    # Replace each dummy picture paragraph with `{{ fig_X_Y }}` directly above its caption
+    fig_lookup = {prefix: key for key, prefix, _, _ in TEMPLATE_FIGURES}
+    paragraphs = doc.paragraphs
+    for idx in range(1, len(paragraphs)):
+        cap_text = paragraphs[idx].text.strip()
+        matched_key = None
+        for prefix, key in fig_lookup.items():
+            if cap_text.startswith(prefix + " ") or cap_text.startswith(prefix + "　"):
+                matched_key = key
+                break
+        if matched_key:
+            img_p = paragraphs[idx - 1]
+            for r in list(img_p.runs):
+                img_p._element.remove(r._element)
+            r = img_p.add_run(f"{{{{ {matched_key} }}}}")
+            _set_run_font(r, size_pt=12)
+
     doc.save(out_path)
-    print(f"Template saved: {out_path} (figures={len(replaced_figs)}, stat_paras={replaced_stats})")
     return out_path
 
 
+def main() -> None:
+    base = build_base_report_docx()
+    tpl = build_report_template(base_path=base)
+    print(f"Generated base_report: {base}")
+    print(f"Generated report_template: {tpl}")
+
+
 if __name__ == "__main__":
-    build_base_report_docx()
-    build_report_template()
+    main()
