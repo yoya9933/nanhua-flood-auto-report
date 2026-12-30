@@ -12,6 +12,7 @@ __pycache__/
 
 # Generated outputs & temporary files
 output/
+產出報告/
 templates/src_unblocked.doc
 ~$*
 *.log

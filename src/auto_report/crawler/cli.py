@@ -10,7 +10,7 @@ from .codis_rain import download_codis_rainfall
 from .nanhua_web import download_nanhua_reports
 from .wrasb_forecast import download_wrasb_forecast
 
-DEFAULT_OUT_DIR = Path(__file__).resolve().parent.parent / "output" / "crawler_test"
+DEFAULT_OUT_DIR = Path(__file__).resolve().parents[3] / "產出報告" / "crawler_test"
 VALID_SOURCES = ("wrasb", "nanhua", "codis")
 
 

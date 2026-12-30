@@ -27,7 +27,7 @@ from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
 DEFAULT_BASE_URL = "https://125.227.247.123/NanhuaWeb"
-DEFAULT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+DEFAULT_ENV_PATH = Path(__file__).resolve().parents[3] / ".env"
 
 ALL_REPORT_TYPES = (
     "daily_op",

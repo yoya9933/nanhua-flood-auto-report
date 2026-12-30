@@ -1,15 +1,17 @@
 """Configuration for Nanhua Reservoir flood event automated reporting."""
 from pathlib import Path
 
-# Base workspace directory (parent of auto_report/)
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Base workspace directory (parent of auto_report/) and repo directory (auto_report/)
+REPO_DIR = Path(__file__).resolve().parents[2]
+BASE_DIR = REPO_DIR.parent
 
 DATA_DIR = BASE_DIR / "2.資料"
 TANK_DIR = BASE_DIR / "3.tank_model"
 BRIEFING_DIR = BASE_DIR / "4.諮詢簡報歷程"
 PLOT_REF_DIR = BASE_DIR / "5.繪圖"
 
-OUTPUT_DIR = Path(__file__).resolve().parent / "output"
+TEMPLATES_DIR = REPO_DIR / "templates"
+OUTPUT_DIR = REPO_DIR / "產出報告"
 FIGURES_DIR = OUTPUT_DIR / "figures"
 
 # Event window (inclusive of 01:00 on EVENT_START through 24:00 = next day 00:00 on EVENT_END)

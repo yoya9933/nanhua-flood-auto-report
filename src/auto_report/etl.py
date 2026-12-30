@@ -395,11 +395,16 @@ def build_event_dataset(
     return df, df_stations
 
 
-def export_outputs(df: pd.DataFrame, df_stations: pd.DataFrame) -> tuple[Path, Path]:
-    """Export output.csv and coordinates.dat into auto_report/output/."""
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+def export_outputs(
+    df: pd.DataFrame,
+    df_stations: pd.DataFrame,
+    out_dir: Path | None = None,
+) -> tuple[Path, Path]:
+    """Export output.csv and coordinates.dat into `out_dir` (default auto_report/output/)."""
+    target_dir = out_dir or OUTPUT_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
 
-    out_csv = OUTPUT_DIR / "output.csv"
+    out_csv = target_dir / "output.csv"
     export_cols = [
         "時間",
         "起始水位(M)",
@@ -423,7 +428,7 @@ def export_outputs(df: pd.DataFrame, df_stations: pd.DataFrame) -> tuple[Path, P
     df_exp["時間"] = df_exp["時間"].dt.strftime("%Y/%#m/%#d %H:%M" if hasattr(df_exp["時間"].dt, "strftime") else "%Y/%m/%d %H:%M")
     df_exp.to_csv(out_csv, index=False, encoding="utf-8-sig")
 
-    coord_dat = OUTPUT_DIR / "coordinates.dat"
+    coord_dat = target_dir / "coordinates.dat"
     with open(coord_dat, "w", encoding="utf-8") as f:
         for _, row in df_stations.iterrows():
             f.write(f"{row['lon']:.4f},{row['lat']:.4f},{row['name']},{row['total_rain_mm']:.2f}\n")

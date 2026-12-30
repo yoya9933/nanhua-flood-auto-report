@@ -14,9 +14,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
-from .config import BASE_DIR
+from .config import BASE_DIR, TEMPLATES_DIR
 
-TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 BASE_REPORT_PATH = TEMPLATES_DIR / "base_report.docx"
 REPORT_TEMPLATE_PATH = TEMPLATES_DIR / "report_template.docx"
 

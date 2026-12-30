@@ -9,6 +9,8 @@ from pathlib import Path
 if __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import pandas as pd
+
 from auto_report.build_template import build_report_template
 from auto_report.charts import generate_all_charts
 from auto_report.config import DATA_DIR, EVENT_END, EVENT_START, OUTPUT_DIR, PLOT_REF_DIR
@@ -47,7 +49,14 @@ def main(argv: list[str] | None = None) -> int:
     start_date = args.start or auto_start
     end_date = args.end or auto_end
     mode = "CLI override" if (args.start or args.end) else "auto-detected from 2.資料/水庫運轉/"
-    print(f"Event date range: {start_date} ~ {end_date} ({mode})\n")
+    print(f"Event date range: {start_date} ~ {end_date} ({mode})")
+
+    report_dir = OUTPUT_DIR / f"{start_date}_{end_date}"
+    figures_dir = report_dir / "figures"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    (OUTPUT_DIR / ".last_report_dir.txt").write_text(str(report_dir), encoding="utf-8")
+    print(f"Report folder: {report_dir}\n")
 
     data_dir = DATA_DIR
     if not has_all_daily_op_files(DATA_DIR / "水庫運轉", start_date, end_date):
@@ -55,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
             raise FileNotFoundError(
                 f"2.資料/水庫運轉/ 缺少 {start_date} ~ {end_date} 之日報表，且已停用自動下載。"
             )
-        event_data_dir = OUTPUT_DIR / "events" / f"{start_date}_{end_date}" / "data"
+        event_data_dir = report_dir / "raw_data"
         if not has_all_daily_op_files(event_data_dir / "水庫運轉", start_date, end_date):
             print(
                 f"[0/6] 2.資料/ 缺少 {start_date} ~ {end_date} 之日報表，"
@@ -73,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         end_date=end_date,
         data_dir=data_dir,
     )
-    out_csv, coord_dat = export_outputs(df_op, df_stations)
+    out_csv, coord_dat = export_outputs(df_op, df_stations, out_dir=report_dir)
     print(f"  Exported: {out_csv} ({len(df_op)} rows)")
     print(f"  Exported: {coord_dat} ({len(df_stations)} stations)")
 
@@ -96,16 +105,34 @@ def main(argv: list[str] | None = None) -> int:
 
     print("\n[3/6] Running Module 3 (Chart Generation) ...")
     df_rain_cmp = load_rainfall_comparison()
-    figs = generate_all_charts(df_op, df_stations, df_rain_cmp)
+    figs = generate_all_charts(
+        df_op,
+        df_stations,
+        df_rain_cmp,
+        figures_dir=figures_dir,
+        start_date=start_date,
+        end_date=end_date,
+    )
     for p in figs:
         print(f"  Generated: {p}")
 
     print("\n[4/6] Running Module 4a/4b (PPTX Extract & Event Stats) ...")
-    pptx_figs = extract_all_briefing_figures()
-    for p in pptx_figs:
-        print(f"  Extracted: {p}")
-    summary = compute_event_summary(df_op)
-    summary_path = export_event_summary(summary)
+    t_start = pd.to_datetime(df_op["時間"]).min()
+    t_end = pd.to_datetime(df_op["時間"]).max()
+    if t_end >= pd.Timestamp("2026-08-21 01:00:00") and t_start <= pd.Timestamp("2026-08-27 00:00:00"):
+        pptx_figs = extract_all_briefing_figures(out_dir=figures_dir)
+        for p in pptx_figs:
+            print(f"  Extracted: {p}")
+    else:
+        print("  Skipped PPTX extraction (no briefing PPTX for this custom date range).")
+
+    summary = compute_event_summary(
+        df_op=df_op,
+        start_date=start_date,
+        end_date=end_date,
+        data_dir=data_dir,
+    )
+    summary_path = export_event_summary(summary, out_dir=report_dir)
     print(f"  Exported: {summary_path}")
 
     print("\n[5/6] Running Module 4c (Build Jinja2 Report Template) ...")
@@ -113,7 +140,16 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Template: {tpl_path}")
 
     print("\n[6/6] Running Module 4d (Render DOCX & Export PDF) ...")
-    docx_path, pdf_path = build_report(summary=summary, template_path=tpl_path)
+    docx_name = f"防汛檢討報告_{start_date}_{end_date}.docx"
+    pdf_name = f"防汛檢討報告_{start_date}_{end_date}.pdf"
+    docx_path, pdf_path = build_report(
+        summary=summary,
+        template_path=tpl_path,
+        figures_dir=figures_dir,
+        out_dir=report_dir,
+        docx_name=docx_name,
+        pdf_name=pdf_name,
+    )
     print(f"  Generated DOCX: {docx_path} ({docx_path.stat().st_size} bytes)")
     if pdf_path is not None:
         print(f"  Generated PDF:  {pdf_path} ({pdf_path.stat().st_size} bytes)")

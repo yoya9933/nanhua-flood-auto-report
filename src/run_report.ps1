@@ -1,24 +1,27 @@
 ﻿[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$RootDir = Split-Path -Parent $PSScriptRoot
+$RepoDir = Split-Path -Parent $PSScriptRoot
+$RootDir = Split-Path -Parent $RepoDir
 Set-Location $RootDir
+
+$env:PYTHONPATH = $PSScriptRoot
 
 Write-Host "========================================================"
 Write-Host "  南化水庫防汛檢討報告 - 一鍵產出工具"
 Write-Host "========================================================"
 Write-Host ""
 
-$PyExe = Join-Path $RootDir "auto_report\.venv\Scripts\python.exe"
+$PyExe = Join-Path $RepoDir ".venv\Scripts\python.exe"
 if (-not (Test-Path $PyExe)) {
     Write-Host "[初始化] 找不到虛擬環境，正在建立 auto_report\.venv 並安裝套件..."
-    python -m venv "auto_report\.venv"
+    python -m venv (Join-Path $RepoDir ".venv")
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[錯誤] 建立虛擬環境失敗，請確認已安裝 Python。"
         Read-Host "按 Enter 鍵關閉視窗"
         exit 1
     }
-    & "auto_report\.venv\Scripts\pip.exe" install -r "auto_report\requirements.txt"
+    & (Join-Path $RepoDir ".venv\Scripts\pip.exe") install -r (Join-Path $RepoDir "requirements.txt")
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[錯誤] 安裝套件失敗。"
         Read-Host "按 Enter 鍵關閉視窗"
@@ -36,7 +39,7 @@ if ($StartDate -ne "") {
     $EndDate = (Read-Host "請輸入結束日期 (YYYY-MM-DD)").Trim()
 }
 
-$ArgsList = @("auto_report\run_all.py")
+$ArgsList = @("-m", "auto_report.run_all")
 if ($StartDate -ne "") { $ArgsList += @("--start", $StartDate) }
 if ($EndDate -ne "") { $ArgsList += @("--end", $EndDate) }
 
@@ -50,9 +53,11 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+$LastDirFile = Join-Path $RepoDir "產出報告\.last_report_dir.txt"
+$TargetOpenDir = if (Test-Path $LastDirFile) { (Get-Content $LastDirFile -Raw -Encoding UTF8).Trim() } else { Join-Path $RepoDir "產出報告" }
 Write-Host ""
-Write-Host "[完成] 已產出至 auto_report\output\ ！"
+Write-Host "[完成] 已產出至 $TargetOpenDir ！"
 if ($env:AUTO_REPORT_NO_EXPLORER -ne "1") {
-    Start-Process explorer.exe (Join-Path $RootDir "auto_report\output")
+    Start-Process explorer.exe $TargetOpenDir
 }
 Read-Host "按 Enter 鍵關閉視窗"

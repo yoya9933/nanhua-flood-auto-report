@@ -1,2 +1,2 @@
 @echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_report.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0src\run_report.ps1"

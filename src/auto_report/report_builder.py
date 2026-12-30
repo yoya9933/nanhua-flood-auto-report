@@ -64,6 +64,8 @@ def build_report(
     template_path: Path = REPORT_TEMPLATE_PATH,
     figures_dir: Path = FIGURES_DIR,
     out_dir: Path = OUTPUT_DIR,
+    docx_name: str = OUTPUT_DOCX_NAME,
+    pdf_name: str = OUTPUT_PDF_NAME,
     export_pdf: bool = True,
 ) -> tuple[Path, Path | None]:
     """Render DOCX report and optionally export PDF."""
@@ -78,24 +80,26 @@ def build_report(
 
     context: dict[str, Any] = dict(summary)
     if "guanshan_peak_ppm" in context and "guanshan_peak_ppm_fmt" not in context:
-        context["guanshan_peak_ppm_fmt"] = f"{int(context['guanshan_peak_ppm']):,}"
+        val = context["guanshan_peak_ppm"]
+        context["guanshan_peak_ppm_fmt"] = f"{int(val):,}" if isinstance(val, (int, float)) else str(val)
 
     tpl = DocxTemplate(str(template_path))
     for key, fname in FIGURE_FILE_MAP.items():
         fig_path = figures_dir / fname
-        if not fig_path.exists():
-            raise FileNotFoundError(f"Missing figure: {fig_path}")
-        width_cm = 14.5 if key in ("fig_1_2", "fig_3_9", "fig_3_1") else 14.0
-        context[key] = InlineImage(tpl, str(fig_path), width=Cm(width_cm))
+        if fig_path.exists():
+            width_cm = 14.5 if key in ("fig_1_2", "fig_3_9", "fig_3_1") else 14.0
+            context[key] = InlineImage(tpl, str(fig_path), width=Cm(width_cm))
+        else:
+            context[key] = "（本區間未提供對應預報／水箱模式／簡報資料，不套用其他事件舊圖）"
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_docx = out_dir / OUTPUT_DOCX_NAME
+    out_docx = out_dir / docx_name
     tpl.render(context)
     tpl.save(str(out_docx))
 
     out_pdf: Path | None = None
     if export_pdf:
-        pdf_candidate = out_dir / OUTPUT_PDF_NAME
+        pdf_candidate = out_dir / pdf_name
         if export_pdf_via_word_com(out_docx, pdf_candidate):
             out_pdf = pdf_candidate
     return out_docx, out_pdf

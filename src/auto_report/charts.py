@@ -361,14 +361,46 @@ def plot_fig3_3_to_3_8(briefing_dir: Path = BRIEFING_DIR, out_dir: Path = FIGURE
     return generated
 
 
-def generate_all_charts(df_op: pd.DataFrame, df_stations: pd.DataFrame, df_rain_cmp: pd.DataFrame) -> list[Path]:
-    """Generate all reproducible report charts into auto_report/output/figures/."""
-    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+def _csv_overlaps_window(csv_path: Path, t_start: pd.Timestamp, t_end: pd.Timestamp) -> bool:
+    if not csv_path.exists():
+        return False
+    df = _read_tank_outflow(csv_path)
+    if df.empty:
+        return False
+    return bool(df["時間"].min() <= t_end and df["時間"].max() >= t_start)
+
+
+def generate_all_charts(
+    df_op: pd.DataFrame,
+    df_stations: pd.DataFrame,
+    df_rain_cmp: pd.DataFrame | None = None,
+    figures_dir: Path = FIGURES_DIR,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[Path]:
+    """Generate applicable report charts into `figures_dir` for the given event window."""
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    t_start = pd.to_datetime(df_op["時間"]).min()
+    t_end = pd.to_datetime(df_op["時間"]).max()
+
     paths: list[Path] = []
-    paths.append(plot_fig1_2(df_op, FIGURES_DIR / "fig1_2.png"))
-    paths.append(plot_fig2_1(df_rain_cmp, FIGURES_DIR / "fig2_1.png"))
-    paths.append(plot_fig2_2(df_rain_cmp, FIGURES_DIR / "fig2_2.png"))
-    paths.append(plot_fig3_1(df_stations, FIGURES_DIR / "fig3_1.png"))
-    paths.append(plot_fig3_2(TANK_DIR / "outflow.csv", FIGURES_DIR / "fig3_2.png"))
-    paths.extend(plot_fig3_3_to_3_8(BRIEFING_DIR, FIGURES_DIR))
+    paths.append(plot_fig1_2(df_op, figures_dir / "fig1_2.png"))
+    paths.append(plot_fig3_1(df_stations, figures_dir / "fig3_1.png"))
+
+    if df_rain_cmp is not None and not df_rain_cmp.empty:
+        rc_t = pd.to_datetime(df_rain_cmp["時間"])
+        if rc_t.min() <= t_end and rc_t.max() >= t_start:
+            paths.append(plot_fig2_1(df_rain_cmp, figures_dir / "fig2_1.png"))
+            paths.append(plot_fig2_2(df_rain_cmp, figures_dir / "fig2_2.png"))
+
+    tank_csv = TANK_DIR / "outflow.csv"
+    if _csv_overlaps_window(tank_csv, t_start, t_end):
+        paths.append(plot_fig3_2(tank_csv, figures_dir / "fig3_2.png"))
+
+    # Only generate briefing charts fig3_3..fig3_8 if the briefing CSVs match the event window
+    if any(_csv_overlaps_window(BRIEFING_DIR / c["csv"], t_start, t_end) for c in BRIEFING_CASES):
+        # Also verify the event window overlaps the actual 0822 briefing period (2026-08-21..08-26)
+        if t_end >= pd.Timestamp("2026-08-21 01:00:00") and t_start <= pd.Timestamp("2026-08-27 00:00:00"):
+            paths.extend(plot_fig3_3_to_3_8(BRIEFING_DIR, figures_dir))
+
     return paths
