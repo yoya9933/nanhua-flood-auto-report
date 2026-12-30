@@ -19,7 +19,7 @@ from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
-from docx.shared import Cm, Pt
+from docx.shared import Cm, Pt, RGBColor
 from PIL import Image, ImageDraw
 
 from auto_report.config import TEMPLATES_DIR
@@ -66,6 +66,7 @@ def _set_run_font(
     """Apply East Asian (標楷體) + Latin (Times New Roman) font and size to a run."""
     run.font.name = ascii_font
     run.font.size = Pt(size_pt)
+    run.font.color.rgb = RGBColor(0, 0, 0)
     run.bold = bold
     rPr = run._element.get_or_add_rPr()
     rFonts = rPr.find(qn("w:rFonts"))
@@ -83,6 +84,7 @@ def _configure_styles(doc: Document) -> None:
     normal = doc.styles["Normal"]
     normal.font.name = "Times New Roman"
     normal.font.size = Pt(14)
+    normal.font.color.rgb = RGBColor(0, 0, 0)
     rPr = normal.element.get_or_add_rPr()
     rFonts = rPr.find(qn("w:rFonts"))
     if rFonts is None:
@@ -102,6 +104,7 @@ def _configure_styles(doc: Document) -> None:
         st = doc.styles[style_name]
         st.font.name = "Times New Roman"
         st.font.size = Pt(size_pt)
+        st.font.color.rgb = RGBColor(0, 0, 0)
         st.font.bold = bold
         st_rPr = st.element.get_or_add_rPr()
         st_rFonts = st_rPr.find(qn("w:rFonts"))
